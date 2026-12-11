@@ -24,11 +24,7 @@ function requireSource(sourceType) {
 export function fetchLinkedMovements(ownerId) {
   requireOwnerId(ownerId);
   return Promise.all([
-    supabase
-      .from("obligations")
-      .select("*")
-      .eq("owner_id", ownerId)
-      .neq("status", "cancelled"),
+    fetchObligations(ownerId),
     supabase
       .from("card_purchases")
       .select("*,cards(name,bank)")
@@ -40,6 +36,11 @@ export function fetchLinkedMovements(ownerId) {
   ]);
 }
 
+export function fetchObligations(ownerId, columns = "*") {
+  return supabase.from("obligations").select(columns)
+    .eq("owner_id", requireOwnerId(ownerId)).neq("status", "cancelled");
+}
+
 export function fetchMovementSource(ownerId, sourceType, sourceId) {
   requireOwnerId(ownerId);
   const source = requireSource(sourceType);
@@ -49,6 +50,29 @@ export function fetchMovementSource(ownerId, sourceType, sourceId) {
     .eq("id", sourceId)
     .eq("owner_id", ownerId)
     .single();
+}
+
+export function fetchObligationContacts(ownerId) {
+  return supabase.from("debtor_contacts").select("display_name,normalized_name,phone")
+    .eq("owner_id", requireOwnerId(ownerId));
+}
+
+export function settleObligationInstallment(ownerId, obligationId, expectedPaid, amount) {
+  return supabase.rpc("settle_obligation_installment", {
+    p_owner_id: requireOwnerId(ownerId),
+    p_obligation_id: obligationId,
+    p_expected_paid_installments: expectedPaid,
+    p_expected_amount: amount,
+  });
+}
+
+export function settleOwnTransaction(ownerId, row) {
+  return supabase.rpc("settle_own_transaction", {
+    p_owner_id: requireOwnerId(ownerId),
+    p_transaction_id: row.id,
+    p_expected_amount: row.value,
+    p_expected_direction: row.type === "in" ? "income" : "expense",
+  });
 }
 
 export function updateFinancialMovement(ownerId, sourceType, sourceId, payload) {

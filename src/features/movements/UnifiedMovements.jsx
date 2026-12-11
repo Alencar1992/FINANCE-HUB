@@ -1,17 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
-import {
-  MoreHorizontal,
-  PackageOpen,
-  Plus,
-  TrendingDown,
-  TrendingUp,
-  X,
-} from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Plus, X } from "lucide-react";
 import { money, parseBRNumber } from "../../lib/finance";
+import { MovementList } from "./MovementList";
+import { DebtorGroup } from "./DebtorGroup";
+import { currentObligationAmount, groupObligations } from "./obligation-utils";
 import {
   fetchLinkedMovements,
+  fetchObligationContacts,
   fetchMovementSource,
   removeFinancialMovement,
+  settleObligationInstallment,
+  settleOwnTransaction,
   updateFinancialMovement,
 } from "./movements-service";
 import {
@@ -19,16 +18,6 @@ import {
   mapLinkedMovements,
   movementValue,
 } from "./movement-utils";
-
-function EmptyState({ text }) {
-  return (
-    <div className="module-empty">
-      <PackageOpen />
-      <strong>{text}</strong>
-      <span>Use o botão de cadastro para começar.</span>
-    </div>
-  );
-}
 
 function Modal({ title, close, children }) {
   return (
@@ -49,101 +38,33 @@ function Modal({ title, close, children }) {
   );
 }
 
-export function Transactions({ rows, open, onEdit }) {
-  const [filter, setFilter] = useState("all");
-  const shown = rows.filter((row) => filter === "all" || row.type === filter);
+const views = [["all", "Todas as origens"], ["own", "Minhas movimentações"], ["receivable", "A receber"], ["payable", "A pagar"]];
 
-  return (
-    <div className="page-panel">
-      <div className="page-head">
-        <div>
-          <h2>Movimentações</h2>
-          <p>Acompanhe todas as entradas e saídas.</p>
-        </div>
-        {open && (
-          <button className="primary" onClick={open}>
-            <Plus />
-            Novo lançamento
-          </button>
-        )}
-      </div>
-      <div className="filters">
-        <button
-          className={filter === "all" ? "selected" : ""}
-          onClick={() => setFilter("all")}
-        >
-          Todas
-        </button>
-        <button
-          className={filter === "in" ? "selected" : ""}
-          onClick={() => setFilter("in")}
-        >
-          Receitas
-        </button>
-        <button
-          className={filter === "out" ? "selected" : ""}
-          onClick={() => setFilter("out")}
-        >
-          Despesas
-        </button>
-      </div>
-      <div className="table">
-        {shown.map((row) => (
-          <div className="tr" key={row.id}>
-            <i className={row.type === "in" ? "txicon in" : "txicon out"}>
-              {row.type === "in" ? <TrendingUp /> : <TrendingDown />}
-            </i>
-            <div>
-              <strong>{row.name}</strong>
-              <span>{row.cat}</span>
-            </div>
-            <span>{row.date}</span>
-            <span>{row.status}</span>
-            <b className={row.type === "in" ? "pos" : "neg"}>
-              {row.type === "in" ? "+ " : "- "}
-              {money(row.value)}
-            </b>
-            <button
-              aria-label={
-                row.editable === false
-                  ? "Gerenciado pelo módulo de origem"
-                  : "Editar movimentação"
-              }
-              disabled={row.editable === false}
-              onClick={() => onEdit?.(row)}
-              title={
-                row.editable === false
-                  ? "Edite no módulo de origem"
-                  : "Editar movimentação"
-              }
-            >
-              <MoreHorizontal />
-            </button>
-          </div>
-        ))}
-        {!shown.length && (
-          <EmptyState text="Nenhuma movimentação neste filtro." />
-        )}
-      </div>
-    </div>
-  );
-}
-
-export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
-  const [linked, setLinked] = useState([]);
+export function UnifiedMovements({ owner, baseRows, open, notify, refresh, ask,
+  initialView = "all", initialFilter = "all" }) {
+  const [view, setView] = useState(initialView);
+  const [linked, setLinked] = useState(null);
+  const [linkedError, setLinkedError] = useState(false);
+  const [contacts, setContacts] = useState([]);
+  const [showOpenOnly, setShowOpenOnly] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const settling = useRef(false);
   const [editing, setEditing] = useState(null);
   const [editValue, setEditValue] = useState("");
   const [saving, setSaving] = useState(false);
 
   const loadLinked = useCallback(async () => {
-    const [obligations, purchases, charges] = await fetchLinkedMovements(owner.id);
-    if (obligations.error || purchases.error || charges.error) {
-      notify("Algumas movimentações vinculadas não puderam ser carregadas.");
-      return;
+    try {
+      const [obligations, purchases, charges] = await fetchLinkedMovements(owner.id);
+      setLinkedError(Boolean(obligations.error || purchases.error || charges.error));
+      setLinked(previous => ({
+        obligations: obligations.error ? previous?.obligations ?? null : obligations.data ?? [],
+        purchases: purchases.error ? previous?.purchases ?? [] : purchases.data ?? [],
+        charges: charges.error ? previous?.charges ?? [] : charges.data ?? [],
+      }));
+    } catch {
+      setLinkedError(true);
     }
-    setLinked(
-      mapLinkedMovements(obligations.data, purchases.data, charges.data),
-    );
   }, [notify, owner.id]);
 
   useEffect(() => {
@@ -152,6 +73,83 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
     window.addEventListener("finance-data-changed", refreshLinked);
     return () => window.removeEventListener("finance-data-changed", refreshLinked);
   }, [loadLinked]);
+
+  useEffect(() => {
+    if (view !== "receivable") return;
+    let active = true;
+    fetchObligationContacts(owner.id).then(({ data, error }) => {
+      if (active && !error) setContacts(data ?? []);
+    }, () => {});
+    return () => { active = false; };
+  }, [owner.id, view]);
+
+  async function settle(obligation) {
+    if (settling.current) return;
+    settling.current = true;
+    setBusy(true);
+    const receiving = obligation.direction === "receivable";
+    const label = receiving ? "Registrar recebimento" : "Registrar pagamento";
+    const amount = currentObligationAmount(obligation);
+    try {
+      const ok = await ask({
+        kind: "confirm", title: label, confirmLabel: label,
+        message: `Confirma a baixa de ${money(amount)} referente a “${obligation.description}”?`,
+      });
+      if (!ok) return;
+      const { data, error } = await settleObligationInstallment(owner.id, obligation.id, obligation.paid_installments ?? 0, amount);
+      if (error) throw error;
+      if (data?.status === "managed_at_source") {
+        notify("Registre a baixa na função personalizada de origem.");
+        return;
+      }
+      if (data?.status === "stale") {
+        notify("Esta parcela mudou. A lista será atualizada; confira antes de tentar novamente.");
+        await loadLinked();
+        return;
+      }
+      if (data?.status !== "settled") throw new Error("Baixa não confirmada.");
+      window.dispatchEvent(new Event("finance-data-changed"));
+      notify(receiving ? "Recebimento registrado." : "Pagamento registrado.");
+    } catch {
+      notify("Não foi possível confirmar a baixa. Atualize a lista e confira o estado da parcela.");
+      await loadLinked();
+    } finally {
+      settling.current = false;
+      setBusy(false);
+    }
+  }
+
+  function canSettleOwn(row) {
+    return row.source === "transaction" && !row.isInstallment && !row.isRecurring
+      && ["pending", "overdue"].includes(row.rawStatus);
+  }
+
+  async function settleOwn(row) {
+    if (settling.current) return;
+    settling.current = true;
+    setBusy(true);
+    const receiving = row.type === "in";
+    const label = receiving ? "Registrar recebimento" : "Registrar pagamento";
+    try {
+      if (!await ask({ kind: "confirm", title: label, confirmLabel: label,
+        message: `Confirma a baixa de ${money(row.value)} referente a “${row.name}”?` })) return;
+      const { data, error } = await settleOwnTransaction(owner.id, row);
+      if (error) throw error;
+      if (data?.status === "stale") {
+        notify("O lançamento mudou. Confira os dados atualizados antes de registrar a baixa.");
+        window.dispatchEvent(new Event("finance-data-changed"));
+        return;
+      }
+      if (data?.status !== "settled") throw new Error("Baixa não confirmada.");
+      window.dispatchEvent(new Event("finance-data-changed"));
+      notify(receiving ? "Recebimento registrado." : "Pagamento registrado.");
+    } catch {
+      notify("Não foi possível confirmar a baixa. Confira o status antes de tentar novamente.");
+    } finally {
+      settling.current = false;
+      setBusy(false);
+    }
+  }
 
   async function beginEdit(row) {
     const sourceType = row.sourceType || "transaction";
@@ -245,13 +243,45 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
   const isCard = editing?.sourceType === "card_purchase";
   const isStreaming = editing?.sourceType === "subscription_charge";
 
+  const obligationView = view === "receivable" || view === "payable";
+  const groups = obligationView && linked?.obligations
+    ? groupObligations(linked.obligations.filter(item => item.direction === view), contacts)
+    : [];
+  const displayedGroups = showOpenOnly ? groups.filter(group => group.total > 0) : groups;
+  const rows = view === "all" && linked
+    ? [...baseRows, ...mapLinkedMovements(linked.obligations ?? [], linked.purchases, linked.charges)]
+    : baseRows;
+
   return (
     <>
-      <Transactions
-        rows={[...baseRows, ...linked]}
-        open={open}
-        onEdit={beginEdit}
-      />
+      <section className="page-panel central-finance">
+        <div className="page-head">
+          <div><h2>Central Financeira</h2><p>Registre e acompanhe seu dinheiro em um só lugar.</p></div>
+          <button type="button" className="primary" onClick={() => open(obligationView ? view : undefined)}><Plus />Novo lançamento</button>
+        </div>
+        <div className="filters central-views" role="group" aria-label="Visões da Central Financeira">
+          {views.map(([key, label]) => (
+            <button key={key} type="button" aria-pressed={view === key} className={view === key ? "selected" : ""} onClick={() => setView(key)}>{label}</button>
+          ))}
+        </div>
+        {linkedError && <p role="alert">Dados vinculados indisponíveis. <button type="button" onClick={loadLinked}>Tentar novamente</button></p>}
+        {obligationView && <>
+          <div className="central-obligation-summary">
+            {linked?.obligations && <strong>Saldo em aberto: {money(groups.reduce((sum, group) => sum + group.total, 0))}</strong>}
+            <label><input type="checkbox" checked={showOpenOnly} onChange={event => setShowOpenOnly(event.target.checked)} /> Só pessoas com saldo em aberto</label>
+          </div>
+          {!linked && !linkedError && <p role="status">Carregando compromissos…</p>}
+          {linked?.obligations && displayedGroups.length === 0 && <p className="module-empty">Nenhum compromisso nesta visão.</p>}
+          <div className="debt-grid grouped">
+            {displayedGroups.map(group => (
+              <DebtorGroup key={view + group.key} group={group} isRecv={view === "receivable"} settle={settle} busy={busy}
+                notify={notify} onEdit={item => beginEdit({ sourceType: "obligation", sourceId: item.id, sourceLabel: view === "receivable" ? "A receber" : "A pagar" })} />
+            ))}
+          </div>
+        </>}
+      </section>
+      {!obligationView && <MovementList rows={rows} onEdit={beginEdit} initialFilter={initialFilter}
+        onSettle={ask ? settleOwn : undefined} canSettle={row => !busy && canSettleOwn(row)} />}
       {editing && (
         <Modal
           title="Editar movimentação"

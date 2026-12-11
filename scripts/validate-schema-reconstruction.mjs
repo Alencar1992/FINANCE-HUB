@@ -35,16 +35,17 @@ const expectedFiles = [
   '20260903182636_atomic_salary_processing.sql',
   '20260903190230_atomic_universal_movement_edit.sql',
   '20260915045413_create_financial_entry_rpc.sql',
+  '20261211033319_guard_obligation_installment.sql',
 ];
 const expected = {
-  migrations: 31,
+  migrations: 32,
   tables: 25,
   columns: 281,
   constraints: 131,
   indexes: 59,
   policies: 53,
   triggers: 22,
-  functions: 15,
+  functions: 17,
 };
 
 const bootstrap = `
@@ -533,10 +534,60 @@ if (universalRpcSecurity.rows.length !== 2 || universalRpcSecurity.rows.some(row
   throw new Error('Contrato de segurança das RPCs universais está incorreto.');
 }
 
+await db.exec(`
+  reset role;
+  set role authenticated;
+  select set_config('request.jwt.claim.sub', '${ownerA}', false);
+  select set_config('request.jwt.claims', '{"aal":"aal2","is_anonymous":false}', false);
+  insert into public.obligations
+    (id,owner_id,direction,counterparty_name,description,total_amount,remaining_amount,is_installment,installments,installment_amount,next_due_date)
+  values ('50000000-0000-4000-8000-000000000099','${ownerA}','payable','Loja','Arredondamento',100,100,true,3,33.33,'2026-12-11');
+`);
+const obligation = '50000000-0000-4000-8000-000000000099';
+const settle = async (n, amount = n === 2 ? 33.34 : 33.33) =>
+  (await db.query(`select public.settle_obligation_installment('${ownerA}','${obligation}',${n},${amount})->>'status' as status`)).rows[0].status;
+if (await settle(0, 30) !== 'stale' || await settle(0) !== 'settled' ||
+    await settle(0) !== 'stale' || await settle(1) !== 'settled') {
+  throw new Error('Baixa repetida avançou uma parcela indevida.');
+}
+await db.exec(`select set_config('request.jwt.claims', '{"aal":"aal1","is_anonymous":false}', false);`);
+let aalBlocked = false;
+try { await settle(2); } catch (error) { aalBlocked = error.code === '42501'; }
+await db.exec(`
+  select set_config('request.jwt.claim.sub', '${ownerB}', false);
+  select set_config('request.jwt.claims', '{"aal":"aal2","is_anonymous":false}', false);
+`);
+let ownerBlocked = false;
+try { await settle(2); } catch (error) { ownerBlocked = error.code === '42501'; }
+await db.exec(`select set_config('request.jwt.claim.sub', '${ownerA}', false);`);
+if (!aalBlocked || !ownerBlocked || await settle(2) !== 'settled' ||
+    await scalar(db, `select count(*) from public.obligations where id='${obligation}' and remaining_amount=0 and paid_installments=3 and status='paid'`) !== 1) {
+  throw new Error('Baixa não preservou arredondamento, isolamento ou MFA.');
+}
+if (await settle(2) !== 'stale' || await scalar(db, `select has_function_privilege('anon','public.settle_obligation_installment(uuid,uuid,integer,numeric)','execute')`) !== 0) {
+  throw new Error('Baixa final foi repetida ou exposta ao papel anônimo.');
+}
+const ownId = await db.query(`select id from public.transactions where owner_id='${ownerA}' and name='Mercado'`);
+const settleOwn = async (id, amount) => (await db.query(`select public.settle_own_transaction('${ownerA}','${id}',${amount},'expense')->>'status' as status`)).rows[0].status;
+if (await settleOwn(ownId.rows[0].id, 300) !== 'stale') {
+  throw new Error('Baixa rápida aceitou uma movimentação parcelada.');
+}
+const ownRequest = '50000000-0000-4000-8000-000000000090';
+const ownResult = await db.query(`select public.create_financial_entry('${ownerA}','${ownRequest}','expense',
+  '{"description":"Conta simples","total_amount":60,"installments":1,"date":"2026-12-11","status":"pending"}'::jsonb)->>'id' as id`);
+const own = ownResult.rows[0].id;
+if (await settleOwn(own, 50) !== 'stale' || await settleOwn(own, 60) !== 'settled' ||
+    await settleOwn(own, 60) !== 'stale' ||
+    await scalar(db, `select count(*) from public.transactions where id='${own}' and status='paid'`) !== 1) {
+  throw new Error('Baixa rápida aceitou valor desatualizado ou repetição.');
+}
+await db.exec('reset role;');
+
 console.table(actual);
-console.log('OK: as 31 migrations reconstruíram o catálogo público esperado.');
+console.log(`OK: as ${actual.migrations} migrations reconstruíram o catálogo público esperado.`);
 console.log('OK: smoke CRUD, isolamento por proprietário e exigência AAL2 validados.');
 console.log('OK: criação unificada dos quatro tipos, idempotência e rollback validados.');
 console.log('OK: salário/reserva atômicos, idempotentes e com rollback completo validados.');
 console.log('OK: edição universal sincronizada, idempotente e com rollback completo validada.');
+console.log('OK: baixa de obrigação impede avanço duplicado, preserva centavos e exige proprietário e MFA.');
 await db.close();

@@ -1,7 +1,9 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, X } from "lucide-react";
 import { money, parseBRNumber } from "../../lib/finance";
 import { createFinancialEntry } from "./financial-entry-service";
+import { fetchObligationContacts } from "./movements-service";
+import { contactKey } from "./obligation-utils";
 import {
   buildFinancialEntryPayload,
   entryStatusOptions,
@@ -13,18 +15,28 @@ function requestId() {
     `entry-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-export function UnifiedEntryForm({ owner, close, notify, onCreated }) {
-  const [entryType, setEntryType] = useState("expense");
+export function UnifiedEntryForm({ owner, close, notify, onCreated, initialType = "expense" }) {
+  const [entryType, setEntryType] = useState(initialType);
   const [total, setTotal] = useState("");
   const [installments, setInstallments] = useState(1);
   const [parcelled, setParcelled] = useState(false);
   const [recurring, setRecurring] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [contacts, setContacts] = useState([]);
   const requestIdRef = useRef(requestId());
   const isTransaction = entryType === "income" || entryType === "expense";
   const installmentCount = parcelled ? Number(installments) : 1;
   const installmentValue = (parseBRNumber(total) || 0) / installmentCount;
   const statuses = entryStatusOptions(entryType);
+
+  useEffect(() => {
+    if (entryType !== "receivable") return;
+    let active = true;
+    fetchObligationContacts(owner.id).then(({ data, error }) => {
+      if (active && !error) setContacts(data ?? []);
+    }, () => {});
+    return () => { active = false; };
+  }, [entryType, owner.id]);
 
   function changeType(nextType) {
     setEntryType(nextType);
@@ -48,7 +60,9 @@ export function UnifiedEntryForm({ owner, close, notify, onCreated }) {
         recurring,
         recurrenceDay: form.get("recurrence_day"),
         counterparty: form.get("counterparty"),
-        phone: form.get("phone"),
+        phone: String(form.get("phone") ?? "").trim() || (entryType === "receivable"
+          ? contacts.find(contact => contactKey(contact.display_name) === contactKey(form.get("counterparty")) && contact.phone)?.phone
+          : undefined),
       });
     } catch (error) {
       notify(error.message);
@@ -113,7 +127,11 @@ export function UnifiedEntryForm({ owner, close, notify, onCreated }) {
             <div className="fields">
               <label>
                 Pessoa ou empresa
-                <input name="counterparty" required placeholder="Nome do contato" />
+                <input name="counterparty" list={entryType === "receivable" ? "entry-contacts" : undefined}
+                  required placeholder="Nome do contato" />
+                {entryType === "receivable" && <datalist id="entry-contacts">
+                  {Array.from(new Set(contacts.map(contact => contact.display_name))).map(name => <option key={name} value={name} />)}
+                </datalist>}
               </label>
               <label>
                 WhatsApp

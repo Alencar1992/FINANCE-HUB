@@ -3,9 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const service = vi.hoisted(() => ({
   createFinancialEntry: vi.fn(),
+  fetchObligationContacts: vi.fn(async () => ({ data: [], error: null })),
 }));
 
 vi.mock("../src/features/movements/financial-entry-service", () => service);
+vi.mock("../src/features/movements/movements-service", () => service);
 
 import { UnifiedEntryForm } from "../src/features/movements/UnifiedEntryForm";
 

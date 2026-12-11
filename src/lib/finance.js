@@ -66,6 +66,10 @@ export const summarizeCashflow = (rows) => {
   return { ...totals, balance: roundMoney(totals.income - totals.expense) };
 };
 
+export function isRealizedMovement(row) {
+  return ["paid", "received", "Pago", "Recebido"].includes(row.rawStatus ?? row.status);
+}
+
 export const calculateCardPayment = (purchases, selectedIds = null) => {
   const selected = selectedIds ? new Set(selectedIds) : null;
   return purchases.reduce((result, purchase) => {
