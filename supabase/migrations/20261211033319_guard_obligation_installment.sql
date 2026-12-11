@@ -80,6 +80,12 @@ begin
   if not found then
     raise exception 'transaction not found' using errcode = 'P0002';
   end if;
+  if exists (
+    select 1 from public.custom_module_entries
+    where owner_id = p_owner_id and data #>> '{_finance,transactionId}' = p_transaction_id::text
+  ) then
+    return jsonb_build_object('status', 'managed_at_source');
+  end if;
   if v.status not in ('pending', 'overdue') or v.is_installment or v.is_recurring
     or coalesce(v.total_amount, v.amount) is distinct from p_expected_amount
     or v.transaction_type is distinct from p_expected_direction then

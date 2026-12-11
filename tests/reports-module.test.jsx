@@ -63,6 +63,12 @@ describe("Relatórios", () => {
       .toContain(`"'  =1+1","Mercado ""Centro"", SP"`);
   });
 
+  it("filtra pelo mês registrado e não pelo vencimento projetado a partir de hoje", () => {
+    render(<ReportsModule tx={[{ ...rows[1], name: "Compra antiga", rawDate: "2026-01-12", effectiveDate: "2026-12-12", isInstallment: true }]} />);
+    fireEvent.change(screen.getByLabelText(/Mês/), { target: { value: "2026-01" } });
+    expect(screen.getByText("Compra antiga")).toBeVisible();
+  });
+
   it("exporta o CSV pelo botão da tela", async () => {
     render(<ReportsModule tx={rows} />);
 

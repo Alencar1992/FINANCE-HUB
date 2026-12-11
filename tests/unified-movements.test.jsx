@@ -126,9 +126,9 @@ describe("tela unificada de movimentações", () => {
             purchased_by: "Próprio",
             installment_amount: "100",
             first_due_date: "2026-09-15",
-            paid_installments: 0,
             installment_count: 2,
             status: "open",
+            paid_installments: 1,
           },
         ],
         error: null,
@@ -161,6 +161,7 @@ describe("tela unificada de movimentações", () => {
     const edit = await screen.findByRole("button", {
       name: "Editar movimentação",
     });
+    expect(screen.getByText(/15 (?:de )?out/)).toBeVisible();
     fireEvent.click(edit);
 
     expect(

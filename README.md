@@ -22,7 +22,7 @@ Antes de publicar a Central Financeira, aplique em ordem as migrations de criaç
 - **Novo lançamento** reúne receita e despesa próprias, contas a receber e contas a pagar.
 - **A receber** e **A pagar** preservam o histórico por pessoa e o próximo vencimento; a cobrança por WhatsApp e imagem continua em **A receber**.
 - **Receber/Pagar** registra a baixa no app, sem transferir dinheiro. Parcelas de obrigações não são lançadas automaticamente uma segunda vez no caixa. Movimentações próprias parceladas ou recorrentes continuam no editor; obrigações vinculadas a funções personalizadas são baixadas na origem.
-- **Relatórios** separa realizado, movimentações pendentes e compromissos em aberto. O CSV exporta o detalhamento de movimentações conforme mês e status.
+- **Relatórios** separa realizado, movimentações pendentes e compromissos em aberto. O CSV segue o filtro do detalhamento (mês de cadastro e status). Parcelados e recorrências sem histórico por ocorrência aparecem no detalhamento, mas ficam fora do caixa realizado e pendente. Para compromissos em aberto, o mês considera o próximo vencimento.
 
 Execute `npm run quality` para lint, testes de reconstrução do banco, testes de interface e build antes de abrir ou atualizar a PR.
 

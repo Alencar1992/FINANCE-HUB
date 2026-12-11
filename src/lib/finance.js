@@ -70,6 +70,16 @@ export function isRealizedMovement(row) {
   return ["paid", "received", "Pago", "Recebido"].includes(row.rawStatus ?? row.status);
 }
 
+export function cardInstallmentDue(purchase) {
+  const first = purchase.first_due_date;
+  if (!first) return null;
+  const [year, month, day] = first.split("-").map(Number);
+  const offset = Math.min(Number(purchase.paid_installments || 0), Math.max(0, Number(purchase.installment_count || 1) - 1));
+  const target = new Date(year, month - 1 + offset, 1);
+  const targetDay = Math.min(day, new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate());
+  return `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, "0")}-${String(targetDay).padStart(2, "0")}`;
+}
+
 export const calculateCardPayment = (purchases, selectedIds = null) => {
   const selected = selectedIds ? new Set(selectedIds) : null;
   return purchases.reduce((result, purchase) => {

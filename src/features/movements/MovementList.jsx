@@ -54,7 +54,7 @@ export function MovementList({
           Despesas
         </button>
       </div>
-      <div className="table">
+      <div className="table movement-list">
         {shown.map((row) => (
           <div className="tr" key={row.id}>
             <i className={row.type === "in" ? "txicon in" : "txicon out"}>
@@ -64,7 +64,7 @@ export function MovementList({
               <strong>{row.name}</strong>
               <span>{row.cat}</span>
             </div>
-            <span>{row.date}</span>
+            <span className="movement-date">{row.date}</span>
             <span>{row.status}</span>
             <b className={row.type === "in" ? "pos" : "neg"}>
               {row.type === "in" ? "+ " : "- "}

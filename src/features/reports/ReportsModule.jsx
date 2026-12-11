@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Download } from "lucide-react";
 import { isRealizedMovement, money, summarizeCashflow } from "../../lib/finance";
 import { MovementList } from "../movements/MovementList";
+import { formatMovementDate } from "../movements/movement-utils";
 import { fetchObligations } from "../movements/movements-service";
 import { isOpenObligation } from "../movements/obligation-utils";
 
@@ -18,7 +19,7 @@ function csvCell(value) {
 export function buildMovementsCsv(rows) {
   return [
     "Nome,Categoria,Data,Tipo,Valor,Status",
-    ...rows.map(row => [row.name, row.cat, row.effectiveDate || row.date, row.type, row.value, row.status].map(csvCell).join(",")),
+    ...rows.map(row => [row.name, row.cat, row.rawDate || row.date, row.type, row.value, row.status].map(csvCell).join(",")),
   ].join("\n");
 }
 
@@ -36,10 +37,14 @@ export function ReportsModule({ tx, ownerId, obligations }) {
   }, [ownerId]);
 
   const inMonth = date => !month || String(date ?? "").startsWith(month);
-  const rows = tx.filter(row => !closedStatuses.has(row.rawStatus ?? row.status)
-    && inMonth(row.effectiveDate || row.rawDate));
-  const realized = rows.filter(isRealizedMovement);
-  const pending = rows.filter(row => pendingStatuses.has(row.rawStatus ?? row.status));
+  const rows = tx.filter(row => !closedStatuses.has(row.rawStatus ?? row.status) && inMonth(row.rawDate))
+    .map(row => ({ ...row, name: row.originalName ?? row.name,
+      date: row.rawDate ? formatMovementDate(row.rawDate) : row.date,
+      status: row.isRecurring ? "Sem histórico de recorrência" : row.isInstallment ? "Sem histórico por parcela" : row.status,
+      value: row.isInstallment || row.isRecurring ? (row.totalValue ?? row.value) : row.value }));
+  const hasRecordedOccurrence = row => !row.isInstallment && !row.isRecurring;
+  const realized = rows.filter(row => hasRecordedOccurrence(row) && isRealizedMovement(row));
+  const pending = rows.filter(row => hasRecordedOccurrence(row) && pendingStatuses.has(row.rawStatus ?? row.status));
   const cash = summarizeCashflow(realized);
   const expected = summarizeCashflow(pending);
   const commitments = obligations ?? obligationResult?.data;
@@ -75,7 +80,7 @@ export function ReportsModule({ tx, ownerId, obligations }) {
       <button className="primary" onClick={exportCsv} disabled={!details.length}><Download />Exportar CSV</button>
     </div>
     <div className="inline-form report-filters">
-      <label>Mês (opcional)<input type="month" value={month} onChange={event => setMonth(event.target.value)} /></label>
+      <label>Mês de cadastro (opcional)<input type="month" value={month} onChange={event => setMonth(event.target.value)} /></label>
       <label>Status do detalhamento<select value={status} onChange={event => setStatus(event.target.value)}>
         <option value="all">Todos</option><option value="realized">Realizados</option><option value="pending">Pendentes</option>
       </select></label>
@@ -83,7 +88,7 @@ export function ReportsModule({ tx, ownerId, obligations }) {
     <div className="report-grid">
       {summary.map(([label, amount]) => <div key={label}><span>{label}</span><strong>{amount}</strong></div>)}
     </div>
-    <p>Compromissos são mostrados à parte e não entram no resultado de caixa. Se houver mês selecionado, o próximo vencimento define quais compromissos entram no resumo.</p>
+    <p>Parcelados e recorrentes sem histórico por parcela aparecem no detalhamento e não entram no resumo de caixa. Nos compromissos, o filtro considera o próximo vencimento.</p>
     {obligationResult?.error && <p role="status">Não foi possível carregar os compromissos. Os valores de caixa continuam disponíveis.</p>}
     <MovementList rows={details} title="Detalhamento" description="A exportação reúne as movimentações do mês e status selecionados, sem somar compromissos ao caixa." />
   </section>;

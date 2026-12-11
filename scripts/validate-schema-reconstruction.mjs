@@ -576,6 +576,16 @@ const ownRequest = '50000000-0000-4000-8000-000000000090';
 const ownResult = await db.query(`select public.create_financial_entry('${ownerA}','${ownRequest}','expense',
   '{"description":"Conta simples","total_amount":60,"installments":1,"date":"2026-12-11","status":"pending"}'::jsonb)->>'id' as id`);
 const own = ownResult.rows[0].id;
+await db.exec(`
+  insert into public.custom_module_entries (id, owner_id, module_id, data)
+  values ('50000000-0000-4000-8000-000000000091','${ownerA}','${moduleId}',
+    '{"_finance":{"transactionId":"${own}","amount":60,"direction":"expense","status":"pending"}}');
+`);
+if (await settleOwn(own, 60) !== 'managed_at_source' ||
+    await scalar(db, `select count(*) from public.transactions where id='${own}' and status='pending'`) !== 1) {
+  throw new Error('Baixa direta não preservou a gestão na função personalizada.');
+}
+await db.exec(`delete from public.custom_module_entries where id='50000000-0000-4000-8000-000000000091';`);
 if (await settleOwn(own, 50) !== 'stale' || await settleOwn(own, 60) !== 'settled' ||
     await settleOwn(own, 60) !== 'stale' ||
     await scalar(db, `select count(*) from public.transactions where id='${own}' and status='paid'`) !== 1) {

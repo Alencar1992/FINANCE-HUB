@@ -135,6 +135,10 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh, ask,
         message: `Confirma a baixa de ${money(row.value)} referente a “${row.name}”?` })) return;
       const { data, error } = await settleOwnTransaction(owner.id, row);
       if (error) throw error;
+      if (data?.status === "managed_at_source") {
+        notify("Registre a baixa na função personalizada de origem.");
+        return;
+      }
       if (data?.status === "stale") {
         notify("O lançamento mudou. Confira os dados atualizados antes de registrar a baixa.");
         window.dispatchEvent(new Event("finance-data-changed"));
