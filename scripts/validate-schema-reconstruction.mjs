@@ -34,9 +34,10 @@ const expectedFiles = [
   '20260903050045_harden_auth_mfa_rls.sql',
   '20260903182636_atomic_salary_processing.sql',
   '20260903190230_atomic_universal_movement_edit.sql',
+  '20261211210817_make_finance_hub_mfa_optional.sql',
 ];
 const expected = {
-  migrations: 30,
+  migrations: 31,
   tables: 24,
   columns: 273,
   constraints: 127,
@@ -79,6 +80,8 @@ const bootstrap = `
   alter table storage.objects enable row level security;
   create function storage.foldername(name text) returns text[] language sql immutable
     as $$ select string_to_array(name, '/') $$;
+  grant usage on schema storage to authenticated;
+  grant select, insert, update, delete on storage.objects to authenticated;
 
   create schema cron;
   create table cron.job (jobid bigint generated always as identity primary key, jobname text unique);
@@ -175,33 +178,53 @@ await db.exec(`insert into auth.users(id) values ('${ownerA}'), ('${ownerB}');`)
 await db.exec(`
   set role authenticated;
   select set_config('request.jwt.claim.sub', '${ownerA}', false);
-  select set_config('request.jwt.claims', '{"sub":"${ownerA}","aal":"aal2","is_anonymous":false}', false);
+  select set_config('request.jwt.claims', '{"sub":"${ownerA}","aal":"aal1","is_anonymous":false}', false);
   insert into public.owners(id,name) values ('${ownerA}','Usuário de teste');
   insert into public.transactions(owner_id,name,amount,total_amount,installment_amount,transaction_type,status)
   values ('${ownerA}','Teste de reconstrução',10,10,10,'expense','paid');
 `);
 
 const ownRows = await scalar(db, `select count(*) from public.transactions`);
-if (ownRows !== 1) throw new Error('Smoke CRUD falhou para o proprietário autenticado com AAL2.');
+if (ownRows !== 1) throw new Error('Smoke CRUD falhou para o proprietário autenticado sem MFA.');
+
+await db.exec(`insert into storage.objects(bucket_id,name) values ('finance-assets','${ownerA}/avatar.png');`);
+if (await scalar(db, 'select count(*) from storage.objects') !== 1) throw new Error('Falha no acesso ao próprio avatar sem MFA.');
 
 await db.exec(`
   select set_config('request.jwt.claim.sub', '${ownerB}', false);
-  select set_config('request.jwt.claims', '{"sub":"${ownerB}","aal":"aal2","is_anonymous":false}', false);
+  select set_config('request.jwt.claims', '{"sub":"${ownerB}","aal":"aal1","is_anonymous":false}', false);
 `);
 const foreignRows = await scalar(db, `select count(*) from public.transactions`);
 if (foreignRows !== 0) throw new Error('RLS permitiu leitura cruzada entre proprietários.');
+if (await scalar(db, 'select count(*) from storage.objects') !== 0) throw new Error('RLS permitiu acesso ao avatar de outro usuário.');
+if (await scalar(db, `with forbidden as (
+  update public.transactions set name='Não permitido' where owner_id='${ownerA}' returning id
+) select count(*) from forbidden`) !== 0) throw new Error('RLS permitiu escrita cruzada entre proprietários.');
 
 await db.exec(`
-  select set_config('request.jwt.claims', '{"sub":"${ownerB}","aal":"aal1","is_anonymous":false}', false);
+  select set_config('request.jwt.claims', '{"sub":"${ownerB}","aal":"aal1","is_anonymous":true}', false);
 `);
-let aal1Blocked = false;
+let anonymousBlocked = false;
 try {
   await db.exec(`insert into public.owners(id,name) values ('${ownerB}','Sessão sem MFA');`);
 } catch {
-  aal1Blocked = true;
+  anonymousBlocked = true;
 }
-if (!aal1Blocked) throw new Error('A política restritiva não bloqueou uma escrita com AAL1.');
+if (!anonymousBlocked) throw new Error('A política restritiva não bloqueou uma identidade anônima.');
+await db.exec(`
+  select set_config('request.jwt.claim.sub', '${ownerA}', false);
+  select set_config('request.jwt.claims', '{"sub":"${ownerA}","aal":"aal1","is_anonymous":true}', false);
+`);
+if (await scalar(db, 'select count(*) from public.transactions') !== 0 ||
+    await scalar(db, 'select count(*) from storage.objects') !== 0) {
+  throw new Error('Uma identidade anônima acessou dados privados.');
+}
 await db.exec('reset role;');
+await db.exec(await readFile(new URL('../supabase/tests/issue_4_security.sql', import.meta.url), 'utf8'));
+if (await scalar(db, `select count(*) from pg_policies
+where schemaname='public' and concat(qual, with_check) like '%aal2%'`) !== 0) {
+  throw new Error('Uma política pública continuou exigindo MFA.');
+}
 await db.exec(`insert into public.owners(id,name) values ('${ownerB}','Usuário de rollback');`);
 
 // Valida a operação salarial atômica: resultado completo, repetição e autorização.
@@ -212,7 +235,7 @@ await db.exec(`
   ) values ('${ownerA}', 5000, 1, true, true, 'percentage', 10, true, true);
   set role authenticated;
   select set_config('request.jwt.claim.sub', '${ownerA}', false);
-  select set_config('request.jwt.claims', '{"sub":"${ownerA}","aal":"aal2","is_anonymous":false}', false);
+  select set_config('request.jwt.claims', '{"sub":"${ownerA}","aal":"aal1","is_anonymous":false}', false);
 `);
 const firstSalaryRun = await scalar(db, `select public.process_salary_for_owner('${ownerA}')`);
 const repeatedSalaryRun = await scalar(db, `select public.process_salary_for_owner('${ownerA}')`);
@@ -242,7 +265,7 @@ if (editedSavingsInvestment !== 600 || editedSavingsSnapshot !== 600) {
 
 await db.exec(`
   select set_config('request.jwt.claim.sub', '${ownerB}', false);
-  select set_config('request.jwt.claims', '{"sub":"${ownerB}","aal":"aal2","is_anonymous":false}', false);
+  select set_config('request.jwt.claims', '{"sub":"${ownerB}","aal":"aal1","is_anonymous":false}', false);
 `);
 let crossOwnerSalaryBlocked = false;
 try {
@@ -266,7 +289,7 @@ await db.exec(`
   for each row execute function private.fail_salary_transaction_test();
   set role authenticated;
   select set_config('request.jwt.claim.sub', '${ownerB}', false);
-  select set_config('request.jwt.claims', '{"sub":"${ownerB}","aal":"aal2","is_anonymous":false}', false);
+  select set_config('request.jwt.claims', '{"sub":"${ownerB}","aal":"aal1","is_anonymous":false}', false);
 `);
 let salaryFailureRaised = false;
 try {
@@ -299,7 +322,7 @@ await db.exec(`
   );
   set role authenticated;
   select set_config('request.jwt.claim.sub', '${ownerA}', false);
-  select set_config('request.jwt.claims', '{"sub":"${ownerA}","aal":"aal2","is_anonymous":false}', false);
+  select set_config('request.jwt.claims', '{"sub":"${ownerA}","aal":"aal1","is_anonymous":false}', false);
 `);
 const editPayload = `{
   "name":"Origem atualizada","category":"Serviços","total_amount":240,
@@ -326,7 +349,7 @@ await db.exec(`
   for each row execute function private.fail_universal_edit_test();
   set role authenticated;
   select set_config('request.jwt.claim.sub', '${ownerA}', false);
-  select set_config('request.jwt.claims', '{"sub":"${ownerA}","aal":"aal2","is_anonymous":false}', false);
+  select set_config('request.jwt.claims', '{"sub":"${ownerA}","aal":"aal1","is_anonymous":false}', false);
 `);
 let universalFailureRaised = false;
 try {
@@ -346,7 +369,7 @@ if (transactionAfterRollback !== 240 || entryAfterRollback !== 240) {
 await db.exec(`
   set role authenticated;
   select set_config('request.jwt.claim.sub', '${ownerB}', false);
-  select set_config('request.jwt.claims', '{"sub":"${ownerB}","aal":"aal2","is_anonymous":false}', false);
+  select set_config('request.jwt.claims', '{"sub":"${ownerB}","aal":"aal1","is_anonymous":false}', false);
 `);
 let crossOwnerEditBlocked = false;
 try {
@@ -358,7 +381,7 @@ if (!crossOwnerEditBlocked) throw new Error('RPC universal permitiu editar outro
 
 await db.exec(`
   select set_config('request.jwt.claim.sub', '${ownerA}', false);
-  select set_config('request.jwt.claims', '{"sub":"${ownerA}","aal":"aal2","is_anonymous":false}', false);
+  select set_config('request.jwt.claims', '{"sub":"${ownerA}","aal":"aal1","is_anonymous":false}', false);
   select public.remove_financial_movement('${ownerA}','transaction','${transactionId}');
   select public.remove_financial_movement('${ownerA}','transaction','${transactionId}');
 `);
@@ -388,8 +411,8 @@ if (universalRpcSecurity.rows.length !== 2 || universalRpcSecurity.rows.some(row
 }
 
 console.table(actual);
-console.log('OK: as 30 migrations reconstruíram o catálogo público esperado.');
-console.log('OK: smoke CRUD, isolamento por proprietário e exigência AAL2 validados.');
+console.log(`OK: as ${actual.migrations} migrations reconstruíram o catálogo público esperado.`);
+console.log('OK: sessão por senha, isolamento de dados e arquivos e bloqueio de identidades anônimas validados.');
 console.log('OK: salário/reserva atômicos, idempotentes e com rollback completo validados.');
 console.log('OK: edição universal sincronizada, idempotente e com rollback completo validada.');
 await db.close();

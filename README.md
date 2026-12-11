@@ -22,6 +22,6 @@ Cada push em `main` executa o workflow de GitHub Pages. Em **Settings → Pages*
 
 ## Segurança
 
-O banco usa Row Level Security por proprietário. O acesso aos dados exige conta identificada, sessão autenticada e MFA (`aal2`). Identidades anônimas antigas são mantidas apenas para conversão segura da conta, sem alteração do proprietário dos registros.
+O login do Finance Hub exige uma conta identificada e sessão autenticada por e-mail e senha. O aplicativo não exige mais o código do autenticador. A confirmação do e-mail e a recuperação de senha permanecem; as políticas de Row Level Security limitam dados e arquivos ao proprietário. Identidades anônimas antigas podem ser convertidas, mas não acessam dados privados antes disso.
 
-O plano de validação e rollback das políticas está em [`docs/security/issue-4-validation.md`](docs/security/issue-4-validation.md).
+O plano de publicação e reversão está em [`docs/security/issue-28-password-login.md`](docs/security/issue-28-password-login.md). A [issue #4](https://github.com/Alencar1992/FINANCE-HUB/issues/4) documenta o requisito anterior de MFA.

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, FileText, ShieldCheck, WalletCards } from "lucide-react";
+import { ShieldCheck, WalletCards } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 import { APP_URL, authErrorPt } from "./auth-utils";
 
@@ -22,134 +22,6 @@ function AuthCard({ title, text, error, message, children }) {
   );
 }
 
-function MfaGate({ user, onVerified }) {
-  const [factor, setFactor] = useState(null);
-  const [code, setCode] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    (async () => {
-      const { data } = await supabase.auth.mfa.listFactors();
-      const verified = data?.totp?.find((item) => item.status === "verified");
-      if (verified) {
-        setFactor(verified);
-        setLoading(false);
-        return;
-      }
-      const enrolled = await supabase.auth.mfa.enroll({
-        factorType: "totp",
-        friendlyName: `Finance Hub - ${user.email}`,
-      });
-      if (enrolled.error) {
-        setError(
-          authErrorPt(
-            enrolled.error,
-            "Não foi possível preparar a verificação em duas etapas.",
-          ),
-        );
-      } else {
-        setFactor(enrolled.data);
-      }
-      setLoading(false);
-    })();
-  }, [user.email]);
-
-  async function verify(event) {
-    event.preventDefault();
-    setError("");
-    const challenge = await supabase.auth.mfa.challenge({ factorId: factor.id });
-    if (challenge.error) {
-      setError(authErrorPt(challenge.error, "Não foi possível iniciar a verificação."));
-      return;
-    }
-    const result = await supabase.auth.mfa.verify({
-      factorId: factor.id,
-      challengeId: challenge.data.id,
-      code: code.trim(),
-    });
-    if (result.error) {
-      setError("Código inválido. Confira o aplicativo autenticador.");
-      return;
-    }
-    onVerified();
-  }
-
-  async function copySecret() {
-    if (!factor?.totp?.secret) return;
-    await navigator.clipboard.writeText(factor.totp.secret);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2200);
-  }
-
-  return (
-    <AuthCard
-      title="Verificação em duas etapas"
-      text={
-        factor?.status === "verified"
-          ? "Digite o código atual do seu aplicativo autenticador."
-          : "Escolha abaixo como configurar o autenticador."
-      }
-      error={error}
-    >
-      {loading ? (
-        <p>Preparando autenticação…</p>
-      ) : (
-        <>
-          {factor?.totp && (
-            <div className="mfa-setup">
-              <div className="mfa-method">
-                <strong>Opção 1 — Em outro aparelho</strong>
-                <span>Escaneie o código usando Google Authenticator, Microsoft Authenticator ou aplicativo compatível.</span>
-                {factor.totp.qr_code && (
-                  <img
-                    className="mfa-qr"
-                    src={factor.totp.qr_code}
-                    alt="Código QR para configurar a verificação em duas etapas"
-                  />
-                )}
-              </div>
-              <div className="mfa-method mobile-method">
-                <strong>Opção 2 — Neste mesmo celular</strong>
-                <span>Abra diretamente no autenticador. Se o aplicativo não abrir, copie a chave e adicione uma conta manualmente.</span>
-                {factor.totp.uri && (
-                  <a className="mfa-open-app" href={factor.totp.uri}>Abrir no aplicativo autenticador</a>
-                )}
-                <button className="mfa-copy" type="button" onClick={copySecret}>
-                  {copied ? <Check /> : <FileText />}
-                  {copied ? "Chave copiada" : "Copiar chave manual"}
-                </button>
-                <code>{factor.totp.secret}</code>
-                <ol>
-                  <li>Abra seu aplicativo autenticador.</li>
-                  <li>Toque em adicionar conta ou inserir chave de configuração.</li>
-                  <li>Cole a chave, escolha o tipo “Baseado em tempo” e salve.</li>
-                  <li>Volte ao Finance Hub e informe o código de seis dígitos.</li>
-                </ol>
-              </div>
-            </div>
-          )}
-          <form onSubmit={verify}>
-            <label>
-              Código de 6 dígitos
-              <input
-                value={code}
-                onChange={(event) => setCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
-                inputMode="numeric"
-                pattern="[0-9]{6}"
-                required
-                autoFocus
-              />
-            </label>
-            <button className="primary submit" disabled={code.length !== 6}>Verificar e entrar</button>
-          </form>
-        </>
-      )}
-    </AuthCard>
-  );
-}
-
 export function AuthGate({ renderApp }) {
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState(null);
@@ -157,57 +29,88 @@ export function AuthGate({ renderApp }) {
   const [error, setError] = useState("");
   const [mode, setMode] = useState("login");
   const [message, setMessage] = useState("");
-  const [mfaReady, setMfaReady] = useState(false);
+  const [profileError, setProfileError] = useState(false);
   const [pendingEmail, setPendingEmail] = useState("");
   const [passwordRecovery, setPasswordRecovery] = useState(false);
   const [recoveryDone, setRecoveryDone] = useState(false);
   const [recoveryEmail, setRecoveryEmail] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const authBusyRef = useRef(false);
+  const recoveryRef = useRef(false);
 
   useEffect(() => {
+    let active = true;
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "PASSWORD_RECOVERY") {
+        active = false;
+        recoveryRef.current = true;
+        setOwner(null);
+        setProfileError(false);
         setUser(session?.user || null);
         setPasswordRecovery(true);
+        setLoading(false);
+      } else if (event === "SIGNED_IN" && session?.user && !recoveryRef.current) {
+        active = false;
+        setUser(previous => previous?.id === session.user.id
+          && previous.is_anonymous === session.user.is_anonymous ? previous : session.user);
+        setProfileError(false);
+        setLoading(false);
+      } else if (event === "SIGNED_OUT") {
+        active = false;
+        recoveryRef.current = false;
+        setUser(null);
+        setOwner(null);
+        setProfileError(false);
+        setPasswordRecovery(false);
+        setRecoveryDone(false);
+        setMessage("");
+        setError("");
+        setMode("login");
         setLoading(false);
       }
     });
     (async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) {
-        setLoading(false);
-        return;
+      try {
+        const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+        if (!active || recoveryRef.current) return;
+        if (sessionError) throw sessionError;
+        setUser(session?.user ?? null);
+      } catch {
+        if (active && !recoveryRef.current) setError("Não foi possível consultar sua sessão. Tente entrar novamente.");
+      } finally {
+        if (active && !recoveryRef.current) setLoading(false);
       }
-      setUser(session.user);
-      if (session.user.is_anonymous) {
-        setLoading(false);
-        return;
-      }
-      const { data: assurance } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-      if (assurance?.currentLevel !== "aal2") {
-        setLoading(false);
-        return;
-      }
-      setMfaReady(true);
-      const { data: profile } = await supabase
-        .from("owners")
-        .select("*")
-        .eq("id", session.user.id)
-        .maybeSingle();
-      setOwner(profile);
-      setLoading(false);
     })();
-    return () => subscription.unsubscribe();
+    return () => { active = false; subscription.unsubscribe(); };
   }, []);
 
-  async function createOwner(name, id = user?.id) {
-    if (!id) return;
-    const row = { id, name: name.trim(), profile_color: "#6445ed" };
-    const { data, error: ownerError } = await supabase.from("owners").upsert(row).select().single();
-    if (ownerError) throw ownerError;
-    setOwner(data);
-  }
+  useEffect(() => {
+    if (!user || user.is_anonymous || passwordRecovery || recoveryRef.current) return;
+    let active = true;
+    const id = user.id;
+    const getOwner = () => supabase.from("owners").select("*").eq("id", id).maybeSingle();
+    async function loadOwner() {
+      const { data, error: ownerError } = await getOwner();
+      if (!active || recoveryRef.current) return;
+      if (ownerError) throw ownerError;
+      if (data) return data;
+      const name = String(user.user_metadata?.name || user.email?.split("@")[0] || "Cliente").trim() || "Cliente";
+      const created = await supabase.from("owners").insert({ id, name, profile_color: "#6445ed" }).select().single();
+      if (created.error?.code === "23505") {
+        const existing = await getOwner();
+        if (existing.error || !existing.data) throw existing.error || created.error;
+        return existing.data;
+      }
+      if (created.error || !created.data) throw created.error || new Error("Perfil indisponível.");
+      return created.data;
+    }
+    loadOwner().then(profile => {
+      if (active && !recoveryRef.current && profile) setOwner(profile);
+    }, () => {
+      if (active && !recoveryRef.current) setProfileError(true);
+    });
+    return () => { active = false; };
+  }, [user, passwordRecovery]);
 
   async function register(event) {
     event.preventDefault();
@@ -249,7 +152,7 @@ export function AuthGate({ renderApp }) {
       return;
     }
     localStorage.setItem("finance-hub-permanent", "true");
-    setMessage("Conta protegida. Confirme o e-mail; depois entre novamente e ative o autenticador.");
+    setMessage("Conta protegida. Confirme o e-mail e depois entre com seu e-mail e senha.");
   }
 
   async function resendConfirmation() {
@@ -278,12 +181,11 @@ export function AuthGate({ renderApp }) {
       email: form.get("email"),
       password: form.get("password"),
     });
-    if (signInError) {
+    if (signInError || !data?.session || !data.user) {
       setError("E-mail ou senha inválidos, ou e-mail ainda não confirmado.");
       return;
     }
     setUser(data.user);
-    location.reload();
   }
 
   async function requestPasswordReset(event) {
@@ -384,12 +286,15 @@ export function AuthGate({ renderApp }) {
       </AuthCard>
     );
   }
-  if (user && !mfaReady) return <MfaGate user={user} onVerified={() => location.reload()} />;
-  if (owner) return renderApp(owner);
-  if (user && mfaReady) {
-    const name = user.user_metadata?.name || user.email?.split("@")[0] || "Cliente";
-    createOwner(name).catch(() => setError("Não foi possível preparar o perfil. Tente novamente."));
-    return <div className="boot"><span><WalletCards /></span><p>Criando seu espaço seguro…</p></div>;
+  if (user && owner?.id === user.id) return renderApp(owner);
+  if (user) {
+    if (profileError) return (
+      <AuthCard title="Não foi possível abrir seu perfil" text="Seus dados não foram alterados. Atualize a página para tentar novamente.">
+        <button className="primary submit" onClick={() => location.reload()}>Tentar novamente</button>
+        <button className="auth-switch" onClick={() => supabase.auth.signOut()}>Sair</button>
+      </AuthCard>
+    );
+    return <div className="boot"><span><WalletCards /></span><p>Preparando seu perfil…</p></div>;
   }
 
   return (
@@ -398,7 +303,7 @@ export function AuthGate({ renderApp }) {
       <div className="onboard-card">
         <div className="onboard-icon"><ShieldCheck /></div>
         <h1>{mode === "login" ? "Acesse seu Finance Hub" : mode === "forgot" ? "Redefina sua senha" : "Crie sua conta segura"}</h1>
-        <p>{mode === "login" ? "Entre com e-mail, senha e autenticação em dois fatores." : mode === "forgot" ? "Informe seu e-mail para receber um link de recuperação seguro." : "Cada cliente recebe um ambiente financeiro privado e isolado."}</p>
+        <p>{mode === "login" ? "Entre com seu e-mail e senha." : mode === "forgot" ? "Informe seu e-mail para receber um link de recuperação seguro." : "Cada cliente recebe um ambiente financeiro privado e isolado."}</p>
         {error && <div className="form-error">{error}</div>}
         {message && <div className="form-success">{message}</div>}
         {mode === "login" ? (
