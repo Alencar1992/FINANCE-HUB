@@ -338,7 +338,7 @@ export function AuthGate({ renderApp }) {
         <button className="auth-switch" onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(""); setMessage(""); }}>
           {mode === "login" ? "Primeiro acesso? Criar conta" : "Voltar para o login"}
         </button>
-        <small>Dados isolados, e-mail confirmado e verificação em duas etapas.</small>
+        <small>Conta com e-mail confirmado e dados isolados por usuário.</small>
       </div>
     </div>
   );
