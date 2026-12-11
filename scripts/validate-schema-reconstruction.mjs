@@ -34,7 +34,7 @@ const expectedFiles = [
   '20260903050045_harden_auth_mfa_rls.sql',
   '20260903182636_atomic_salary_processing.sql',
   '20260903190230_atomic_universal_movement_edit.sql',
-  '20261211210817_make_finance_hub_mfa_optional.sql',
+  '20261211211805_make_finance_hub_mfa_optional.sql',
 ];
 const expected = {
   migrations: 31,
