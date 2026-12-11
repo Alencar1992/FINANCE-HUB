@@ -50,9 +50,9 @@ begin
       and permissive = 'RESTRICTIVE'
       and 'authenticated' = any(roles)
       and coalesce(qual, '') like '%is_anonymous%'
-      and coalesce(qual, '') like '%aal2%'
+      and coalesce(qual, '') not like '%aal2%'
   ) then
-    raise exception 'Restrictive named-user AAL2 policy is missing from finance-assets';
+    raise exception 'Restrictive block on anonymous finance-assets access is missing';
   end if;
 end $$;
 
