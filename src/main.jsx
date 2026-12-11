@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   Home,
@@ -78,14 +78,15 @@ import {
   getProfileAssetSignedUrl,
   runSalarySchedule,
 } from "./features/app-shell/app-shell-service";
-import {
-  Transactions,
-  UnifiedMovements,
-} from "./features/movements/UnifiedMovements";
+import { UnifiedMovements } from "./features/movements/UnifiedMovements";
+import { ReportsModule } from "./features/reports/ReportsModule";
+import { UnifiedEntryForm } from "./features/movements/UnifiedEntryForm";
+import { createdEntryMessage } from "./features/movements/financial-entry-utils";
 import {
   calculateCardPayment,
   calculateSavings,
-  installmentAmount,
+  cardInstallmentDue,
+  isRealizedMovement,
   money,
   monthStart,
   normalizeText,
@@ -97,25 +98,10 @@ import {
 const exportDownload=(blob,name)=>{const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download=name;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),3000)};
 const exportCell=value=>typeof value==="object"&&value!==null?JSON.stringify(value):value??"";
 const exportCsv=rows=>{const headers=[...new Set(rows.flatMap(row=>Object.keys(row)))],quote=value=>`"${String(exportCell(value)).replaceAll('"','""')}"`;return [headers.map(quote).join(";"),...rows.map(row=>headers.map(key=>quote(row[key])).join(";"))].join("\n")};
-const categoryRules=[
-  ["Alimentação",/mercado|supermercado|padaria|restaurante|lanche|ifood|comida|açougue/i],
-  ["Moradia",/aluguel|condom[ií]nio|energia|luz|[aá]gua|g[aá]s|iptu/i],
-  ["Transporte",/combust[ií]vel|gasolina|uber|99|ônibus|onibus|oficina|moto|carro|ped[aá]gio/i],
-  ["Saúde",/farm[aá]cia|m[eé]dico|dentista|hospital|consulta|exame|academia/i],
-  ["Assinaturas",/netflix|spotify|disney|prime|streaming|assinatura|gamepass/i],
-  ["Educação",/curso|faculdade|escola|livro|mensalidade/i],
-  ["Investimentos",/investimento|aporte|poupan[cç]a|cdb|lci|lca|tesouro/i],
-  ["Salário",/sal[aá]rio|adiantamento|pagamento mensal/i],
-  ["Renda extra",/venda|freelancer|comiss[aã]o|renda extra|servi[cç]o/i],
-];
-function suggestCategory(name,type){const found=categoryRules.find(([,rule])=>rule.test(String(name)));return found?{category:found[0],confidence:.9,source:"rules"}:{category:type==="income"?"Outras receitas":"Outras despesas",confidence:.45,source:"rules"}}
 const nav = [
   ["Início", Home],
-  ["Movimentações", ArrowLeftRight],
+  ["Central Financeira", ArrowLeftRight],
   ["Cartões", CreditCard],
-  ["Me devem", UserRound],
-  ["Eu devo", ArrowDownLeft],
-  ["Calendário", CalendarDays],
   ["Relatórios", ChartNoAxesCombined],
   ["Inteligência", BrainCircuit],
   ["Investimentos", PiggyBank],
@@ -126,14 +112,15 @@ const debts = [];
 const owed = [];
 
 function FinanceApp({ owner }) {
-  const [page, setPage] = useState("Início"),
+  const [page, setActivePage] = useState("Início"),
+    [centralView, setCentralView] = useState({ view: "all", filter: "all" }),
     [menu, setMenu] = useState(false),
     [sidebarCollapsed, setSidebarCollapsed] = useState(()=>localStorage.getItem("finance-sidebar-collapsed")==="true"),
     [dark, setDark] = useState(() => localStorage.getItem("finance-theme") === "dark"),
     [modal, setModal] = useState(null),
     [toast, setToast] = useState(""),
     [tx, setTx] = useState([]),
-    [query, setQuery] = useState(""),
+    [entryType, setEntryType] = useState("expense"),
     [customModules, setCustomModules] = useState([]),
     [profile,setProfile]=useState(owner),
     [profileMenu,setProfileMenu]=useState(false),
@@ -182,13 +169,14 @@ function FinanceApp({ owner }) {
   useEffect(()=>{(async()=>{try{const count=await runSalarySchedule(owner.id);if(count){window.dispatchEvent(new Event("finance-data-changed"));await loadTransactions()}}catch(error){console.error("Falha no processamento salarial transacional",error)}await loadSalaryNotifications()})()},[owner.id]);
   useEffect(()=>{fetchNextMonthlyClosure(owner.id).then(({data})=>setClosureNotice(data||null))},[owner.id]);
   useEffect(()=>{fetchLatestBackup(owner.id).then(({data})=>{if(data){setBackupNotice(data);setTimeout(()=>setBackupNotice(null),8000)}})},[owner.id]);
-  const filtered = useMemo(
-    () =>
-      tx.filter((x) =>
-        (x.name + x.cat).toLowerCase().includes(query.toLowerCase()),
-      ),
-    [tx, query],
-  );
+  function setPage(destination, view = "all", filter = "all") {
+    if (destination === "Central Financeira") setCentralView({ view, filter });
+    setActivePage(destination);
+  }
+  function openEntry(type = "expense") {
+    setEntryType(type);
+    setModal("financial-entry");
+  }
   async function loadTransactions() {
       const { data, error } = await fetchTransactions(owner.id);
       if (!error)
@@ -202,6 +190,7 @@ function FinanceApp({ owner }) {
             if(x.is_installment)effectiveDate.setMonth(first.getMonth()+currentInstallment-1);
             return {
               id: x.id,
+              originalName:x.name,
               name: x.is_installment?`${x.name} · ${currentInstallment}/${x.installment_count}`:x.name,
               cat: x.category,
               value: Number(x.installment_amount||x.amount),
@@ -216,6 +205,8 @@ function FinanceApp({ owner }) {
               duplicateStatus:x.duplicate_review_status,
               duplicateOf:x.duplicate_of,
               source:"transaction",
+              isInstallment:Boolean(x.is_installment),
+              isRecurring:Boolean(x.is_recurring),
               recurring:Boolean(x.is_recurring&&x.recurrence_active),
             };
           }),
@@ -236,72 +227,13 @@ function FinanceApp({ owner }) {
   useEffect(() => {loadTransactions();const refresh=()=>loadTransactions();addEventListener("finance-data-changed",refresh);return()=>removeEventListener("finance-data-changed",refresh)}, [owner.id]);
   async function loadCustomModules(){const{data}=await fetchActiveCustomModules(owner.id);setCustomModules(data||[])}
   useEffect(()=>{loadCustomModules()},[owner.id]);
-  const visibleNav=[...nav.slice(0,7),...(profile.expense_plan_enabled!==false?[["Eliminar despesas",Target]]:[]),...(profile.streaming_enabled?[["Streamings",Play]]:[]),...customModules.map(m=>[`module:${m.id}`,Sparkles,m.name]),...nav.slice(7)];
-  async function addTx(e) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget),
-      total = parseBRNumber(f.get("total")),
-      count = Number(f.get("installments") || 1),
-      monthly = installmentAmount(total, count);
-    const type=f.get("type") === "in" ? "income" : "expense",
-      typedCategory=String(f.get("cat")||"").trim(),
-      suggestion=suggestCategory(f.get("name"),type),
-      category=typedCategory||suggestion.category,
-      startDate=f.get("date")||new Date().toISOString().slice(0,10),
-      dayBefore=new Date(startDate+"T12:00"),dayAfter=new Date(startDate+"T12:00");
-    dayBefore.setDate(dayBefore.getDate()-2);dayAfter.setDate(dayAfter.getDate()+2);
-    const{data:possibleDuplicates}=await supabase.from("transactions").select("id,name,amount,transaction_date").eq("owner_id",owner.id).eq("transaction_type",type).eq("amount",monthly).gte("transaction_date",dayBefore.toISOString().slice(0,10)).lte("transaction_date",dayAfter.toISOString().slice(0,10)).neq("status","cancelled").limit(10);
-    const duplicate=(possibleDuplicates||[]).find(item=>normalizeText(item.name)===normalizeText(f.get("name")))||possibleDuplicates?.[0];
-    const row = {
-      owner_id: owner.id,
-      name: f.get("name"),
-      category,
-      classification_source:typedCategory?"manual":suggestion.source,
-      classification_confidence:typedCategory?1:suggestion.confidence,
-      duplicate_of:duplicate?.id||null,
-      duplicate_review_status:duplicate?"pending":"not_flagged",
-      amount: monthly,
-      total_amount: total,
-      is_installment: count > 1,
-      installment_count: count,
-      installment_number: 1,
-      installment_amount: monthly,
-      transaction_type: type,
-      status: "pending",
-      transaction_date:startDate,
-      is_recurring:f.get("recurring")==="on",
-      recurrence_active:f.get("recurring")==="on",
-      recurrence_day:f.get("recurring")==="on"?Number(f.get("recurrence_day")||new Date().getDate()):null,
-    };
-    const { data, error } = await supabase
-      .from("transactions")
-      .insert(row)
-      .select()
-      .single();
-    if (error) {
-      notify("Não foi possível salvar. Tente novamente.");
-      return;
-    }
-    setTx((v) => [
-      {
-        id: data.id,
-        name: data.name,
-        cat: data.category,
-        value: Number(data.amount),
-        date: "Hoje",
-        type: f.get("type"),
-        status: "Pendente",
-      },
-      ...v,
-    ]);
+  const visibleNav=[...nav.slice(0,4),...(profile.expense_plan_enabled!==false?[["Eliminar despesas",Target]]:[]),...(profile.streaming_enabled?[["Streamings",Play]]:[]),...customModules.map(m=>[`module:${m.id}`,Sparkles,m.name]),...nav.slice(4)];
+  function finishEntryCreation(result) {
     setModal(null);
-    notify(
-      duplicate
-        ? `Movimentação salva, mas encontramos um possível lançamento duplicado de ${money(monthly)}.`
-        : count > 1
-        ? `Parcela 1/${count} salva: ${money(monthly)}`
-        : "Movimentação salva no Supabase",
-    );
+    const view = ["payable", "receivable"].includes(result?.entryType) ? result.entryType : "own";
+    setPage("Central Financeira", view);
+    window.dispatchEvent(new Event("finance-data-changed"));
+    notify(createdEntryMessage(result));
   }
   return (
     <div className={`${dark ? "app dark" : "app"}${sidebarCollapsed ? " sidebar-collapsed" : ""}`} style={{"--violet":profile.app_color||"#6445ED","--user-bg":profile.background_color||"#F6F8FC"}}>
@@ -345,7 +277,7 @@ function FinanceApp({ owner }) {
       {menu && <div className="scrim" onClick={() => setMenu(false)} />}
       <nav className="mobile-bottom-nav" aria-label="Navegação principal no celular">
         {visibleNav.slice(0,2).map(([n,I,label])=><button key={n} className={page===n?"active":""} onClick={()=>setPage(n)}><I/><span>{label||n}</span></button>)}
-        <button className="mobile-bottom-add" onClick={()=>setModal("transaction")} aria-label="Nova movimentação"><Plus/></button>
+        <button className="mobile-bottom-add" onClick={()=>openEntry()} aria-label="Novo lançamento"><Plus/></button>
         {visibleNav.slice(2,3).map(([n,I,label])=><button key={n} className={page===n?"active":""} onClick={()=>setPage(n)}><I/><span>{label||n}</span></button>)}
         <button onClick={()=>setMenu(true)}><Menu/><span>Mais</span></button>
       </nav>
@@ -388,10 +320,10 @@ function FinanceApp({ owner }) {
               <Bell />
               <NotificationCount owner={owner} />
             </button>
-            <button className="primary" onClick={() => setModal("transaction")}>
+            {page !== "Central Financeira" && <button className="primary" onClick={() => openEntry()}>
               <Plus />
-              Nova movimentação
-            </button>
+              Novo lançamento
+            </button>}
             <span className="avatar">{avatarUrl?<img src={avatarUrl} alt="Foto do perfil"/>:initials(owner.name)}</span>
           </div>
         </header>
@@ -403,26 +335,13 @@ function FinanceApp({ owner }) {
               notify={notify}
               tx={tx}
             />
-          ) : page === "Movimentações" ? (
-            <UnifiedMovements owner={owner} baseRows={filtered} open={() => setModal("transaction")} notify={notify} refresh={loadTransactions}/>
-          ) : page === "Me devem" ? (
-            <ObligationsPage
-              owner={owner}
-              direction="receivable"
-              notify={notify}
-            />
-          ) : page === "Eu devo" ? (
-            <ObligationsPage
-              owner={owner}
-              direction="payable"
-              notify={notify}
-            />
+          ) : page === "Central Financeira" ? (
+            <UnifiedMovements key={`${centralView.view}:${centralView.filter}`} owner={owner} baseRows={tx} open={openEntry}
+              notify={notify} refresh={loadTransactions} ask={ask} initialView={centralView.view} initialFilter={centralView.filter} />
           ) : page === "Cartões" ? (
             <CardsModule owner={owner} notify={notify} />
-          ) : page === "Calendário" ? (
-            <CalendarModule owner={owner} tx={tx} />
           ) : page === "Relatórios" ? (
-            <ReportsModule tx={tx} />
+            <ReportsModule tx={tx} ownerId={owner.id} />
           ) : page === "Eliminar despesas" ? (
             <ExpenseElimination owner={owner} notify={notify}/>
           ) : page === "Inteligência" ? (
@@ -450,15 +369,21 @@ function FinanceApp({ owner }) {
           ) : null}
         </div>
       </main>
-      {modal === "transaction" && (
-        <TransactionModal addTx={addTx} close={() => setModal(null)} />
+      {modal === "financial-entry" && (
+        <UnifiedEntryForm
+          owner={owner}
+          initialType={entryType}
+          close={() => setModal(null)}
+          notify={notify}
+          onCreated={finishEntryCreation}
+        />
       )}
       {modal === "notifications" && (
         <Modal title="Central de notificações" close={() => setModal(null)}>
           <Notifications
             owner={owner}
-            setPage={(p) => {
-              setPage(p);
+            setPage={(...destination) => {
+              setPage(...destination);
               setModal(null);
             }}
           />
@@ -486,94 +411,6 @@ const initials = (n) =>
     .map((x) => x[0])
     .join("")
     .toUpperCase();
-function TransactionModal({ addTx, close }) {
-  const [parcelled, setParcelled] = useState(false),
-    [recurring,setRecurring]=useState(false),
-    [total, setTotal] = useState(""),
-    [count, setCount] = useState(2);
-  const monthly = (parseBRNumber(total) || 0) / Number(count || 1);
-  return (
-    <Modal title="Nova movimentação" close={close}>
-      <form onSubmit={addTx} className="form">
-        <div className="seg">
-          <label>
-            <input type="radio" name="type" value="in" defaultChecked />
-            Receita
-          </label>
-          <label>
-            <input type="radio" name="type" value="out" />
-            Despesa
-          </label>
-        </div>
-        <label>
-          Descrição
-          <input
-            name="name"
-            required
-            placeholder="Ex.: Venda, mercado, salário"
-          />
-        </label>
-        <div className="fields">
-          <label>
-            Categoria
-            <input name="cat" placeholder="Automática ou digite" />
-          </label>
-          <label>
-            Valor total
-            <input
-              name="total"
-              value={total}
-              onChange={(e) => setTotal(e.target.value)}
-              required
-              type="text"
-              inputMode="decimal"
-              pattern="[0-9.]+([,][0-9]{1,2})?|[0-9]+([.][0-9]{1,2})?"
-              placeholder="R$ 0,00"
-            />
-          </label>
-        </div>
-        <label className="installment-toggle">
-          <input
-            type="checkbox"
-            checked={parcelled}
-            disabled={recurring}
-            onChange={(e) => setParcelled(e.target.checked)}
-          />
-          Parcelar este valor
-        </label>
-        <label className="installment-toggle recurring-toggle"><input name="recurring" type="checkbox" checked={recurring} onChange={e=>{setRecurring(e.target.checked);if(e.target.checked)setParcelled(false)}}/>Despesa ou receita recorrente mensal</label>
-        {recurring&&<div className="installment-box"><label>Dia mensal do vencimento<input name="recurrence_day" type="number" min="1" max="31" defaultValue={new Date().getDate()}/></label><div><span>Como funciona</span><strong>Fixa até quitação</strong><small>Aparecerá em cada mês enquanto estiver ativa.</small></div></div>}
-        {parcelled && (
-          <div className="installment-box">
-            <label>
-              Quantidade de parcelas
-              <input
-                name="installments"
-                type="number"
-                min="2"
-                max="120"
-                value={count}
-                onChange={(e) => setCount(e.target.value)}
-              />
-            </label>
-            <div>
-              <span>Valor mensal</span>
-              <strong>{money(monthly || 0)}</strong>
-              <small>Será inserida agora apenas a parcela 1/{count}.</small>
-            </div>
-          </div>
-        )}{" "}
-        {!parcelled && <input type="hidden" name="installments" value="1" />}
-        <label>Data inicial<input name="date" type="date" required defaultValue={new Date().toISOString().slice(0,10)}/></label>
-        <label>
-          Observação
-          <textarea name="notes" placeholder="Opcional" />
-        </label>
-        <button className="primary submit">Salvar movimentação</button>
-      </form>
-    </Modal>
-  );
-}
 function SalaryModal({owner,close,notify,refresh}){
   const[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[form,setForm]=useState({salary_amount:"",salary_day:5,salary_enabled:false,advance_amount:"",advance_day:20,advance_enabled:false,savings_enabled:false,savings_mode:"percentage",savings_value:"",savings_recurring:false,savings_on_salary:true,savings_on_advance:false});
   useEffect(()=>{(async()=>{const{data}=await supabase.from("salary_settings").select("*").eq("owner_id",owner.id).maybeSingle();if(data)setForm({...data,salary_amount:Number(data.salary_amount).toFixed(2).replace(".",","),advance_amount:Number(data.advance_amount).toFixed(2).replace(".",","),savings_value:Number(data.savings_value).toFixed(data.savings_mode==="percentage"?2:2).replace(".",",")});setLoading(false)})()},[owner.id]);
@@ -625,7 +462,7 @@ function Notifications({ owner, setPage }) {
           <button
             key={x.id}
             onClick={() =>
-              setPage(x.direction === "receivable" ? "Me devem" : "Eu devo")
+              setPage("Central Financeira", x.direction)
             }
           >
             <AlertTriangle />
@@ -685,7 +522,7 @@ function Dashboard({ owner, setPage, notify, tx }) {
       setSubscriptions(s || []);
     })();
   }, [owner.id]);
-  const cashflow = summarizeCashflow(tx),
+  const cashflow = summarizeCashflow(tx.filter(row => !row.isInstallment && !row.isRecurring && isRealizedMovement(row))),
     income = cashflow.income,
     expense = cashflow.expense,
     receivable = obligations
@@ -737,7 +574,7 @@ function Dashboard({ owner, setPage, notify, tx }) {
         <div className="panel pending">
           <div className="panel-title">
             <h2>Pendências importantes</h2>
-            <button onClick={() => setPage("Eu devo")}>Ver todas</button>
+            <button onClick={() => setPage("Central Financeira")}>Ver todas</button>
           </div>
           {obligations.slice(0, 4).map((x) => (
             <div
@@ -764,9 +601,7 @@ function Dashboard({ owner, setPage, notify, tx }) {
                 </b>
                 <button
                   onClick={() =>
-                    setPage(
-                      x.direction === "receivable" ? "Me devem" : "Eu devo",
-                    )
+                    setPage("Central Financeira", x.direction)
                   }
                 >
                   Abrir
@@ -787,7 +622,7 @@ function Dashboard({ owner, setPage, notify, tx }) {
         <div className="panel payments">
           <div className="panel-title">
             <h2>Últimas movimentações</h2>
-            <button onClick={() => setPage("Movimentações")}>Ver todas</button>
+            <button onClick={() => setPage("Central Financeira")}>Ver todas</button>
           </div>
           {tx.slice(0, 4).map((x) => (
             <div className="pay" key={x.id}>
@@ -874,10 +709,10 @@ function FinancialOrbit({ income, expense, balance, receivable, payable, setPage
   const total = Math.max(income + expense, 1);
   const incomeAngle = Math.round((income / total) * 360);
   const actions = [
-    [TrendingUp, "Entradas", income, "Movimentações", "income"],
-    [UserRound, "A receber", receivable, "Me devem", "receivable"],
-    [CreditCard, "A pagar", payable, "Eu devo", "payable"],
-    [TrendingDown, "Saídas", expense, "Movimentações", "expense"],
+    [TrendingUp, "Entradas", income, "own", "income", "in"],
+    [UserRound, "A receber", receivable, "receivable", "receivable"],
+    [CreditCard, "A pagar", payable, "payable", "payable"],
+    [TrendingDown, "Saídas", expense, "own", "expense", "out"],
   ];
   return (
     <div className="finance-orbit-shell">
@@ -887,13 +722,13 @@ function FinancialOrbit({ income, expense, balance, receivable, payable, setPage
         <div className="orbit-center">
           <small>Saldo disponível</small>
           <strong className={balance < 0 ? "negative" : ""}>{money(balance)}</strong>
-          <span>Visão consolidada do mês</span>
+          <span>Movimentações confirmadas</span>
         </div>
-        {actions.map(([Icon, label, value, destination, position]) => (
+        {actions.map(([Icon, label, value, view, position, filter]) => (
           <button
             type="button"
             className={`orbit-action orbit-${position}`}
-            onClick={() => setPage(destination)}
+            onClick={() => setPage("Central Financeira", view, filter)}
             aria-label={`Abrir ${label}: ${money(value)}`}
             key={label}
           >
@@ -1184,357 +1019,6 @@ function CustomModulePage({owner,module,notify}){
   return <div className="custom-module-page"><div className="page-head"><div><h2>{module.name}</h2><p>Tela criada automaticamente com campos, ações e regras personalizadas.</p></div><button className="primary" onClick={()=>setOpen(true)}><Plus/>Novo registro</button></div>{financial.enabled&&<div className="module-status-report"><div><small>Pendentes</small><strong>{statusCounts.pending}</strong></div><div className="overdue"><small>Vencidos</small><strong>{statusCounts.overdue}</strong><span>Continuam visíveis até a quitação</span></div><div className="paid"><small>Quitados</small><strong>{statusCounts.paid}</strong></div></div>}{open&&<form className="inline-form" onSubmit={add}>{fields.map(field=><label key={field.name}>{field.name}{inputFor(field)}</label>)}<div className="form-actions"><button type="button" onClick={()=>setOpen(false)}>Cancelar</button><button className="primary">Salvar registro</button></div></form>}<div className="page-panel custom-records-panel"><div className="panel-title"><div><h2>Registros</h2><p>{entries.length} cadastro(s) nesta função</p></div></div><div className="dynamic-table custom-record-grid">{entries.map(entry=><article className={`dynamic-row custom-entry state-${entryState(entry)}`} key={entry.id}><div className="custom-entry-head"><span className="custom-entry-avatar">{String(entry.data?.[financial.descriptionField]||entry.data?.[fields[0]?.name]||module.name).charAt(0).toUpperCase()}</span><div><small>{financial.descriptionField||fields[0]?.name||"Registro"}</small><h3>{entry.data?.[financial.descriptionField]||entry.data?.[fields[0]?.name]||"Registro"}</h3></div><i className={`entry-status ${entryState(entry)}`}>{statusLabel(entry)}</i></div><div className="custom-entry-fields">{fields.filter(field=>field.name!==financial.descriptionField&&!/^status$/i.test(field.name)).map(field=><span className={field.name===financial.valueField?"value-field":""} key={field.name}><small>{field.name}</small><strong>{field.name===financial.valueField&&Number.isFinite(parseBRNumber(entry.data?.[field.name]))?money(parseBRNumber(entry.data?.[field.name])):entry.data?.[field.name]||"—"}</strong></span>)}</div>{reminderFor(entry)&&<i className="entry-reminder"><Bell/>{reminderFor(entry)}</i>}<div className="entry-actions">{entry.data?._finance&&<button className="finance-action" disabled={entry.data._finance.status==="paid"} onClick={()=>settle(entry)}><Check/>{entry.data._finance.status==="paid"?(entry.data._finance.direction==="income"?"Recebido":"Pago"):(entry.data._finance.direction==="income"?"Receber":"Pagar")}</button>}{automations.filter(a=>a.kind==="whatsapp"&&a.trigger==="manual").map(rule=><button key={rule.id} onClick={()=>runWhatsApp(entry.data,rule)}><Send/>{rule.name}</button>)}</div></article>)}{!entries.length&&<EmptyState text="Nenhum registro nesta função."/>}</div></div></div>
 }
 
-const normalizeName = (n) =>
-  n.trim().replace(/\s+/g, " ").toLocaleUpperCase("pt-BR");
-function ObligationsPage({ owner, direction, notify }) {
-  const [items, setItems] = useState([]),
-    [contacts, setContacts] = useState([]),
-    [open, setOpen] = useState(false),
-    [selectedName, setSelectedName] = useState(""),
-    [phone, setPhone] = useState(""),
-    [parcelled, setParcelled] = useState(false),
-    [formTotal, setFormTotal] = useState(""),
-    [parcelCount, setParcelCount] = useState(2);
-  const isRecv = direction === "receivable";
-  async function load() {
-    const [{ data: i }, { data: c }] = await Promise.all([
-      supabase
-        .from("obligations")
-        .select("*")
-        .eq("owner_id", owner.id)
-        .eq("direction", direction)
-        .order("created_at", { ascending: true }),
-      isRecv
-        ? supabase
-            .from("debtor_contacts")
-            .select("*")
-            .eq("owner_id", owner.id)
-            .order("display_name")
-        : Promise.resolve({ data: [] }),
-    ]);
-    setItems(i || []);
-    setContacts(c || []);
-  }
-  useEffect(() => {
-    load();
-  }, [direction]);
-  function selectPerson(name) {
-    setSelectedName(name);
-    const found = contacts.find(
-      (c) => c.normalized_name === normalizeName(name),
-    );
-    setPhone(found?.phone || "");
-  }
-  async function add(e) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget),
-      name = f.get("name").trim(),
-      normalized = normalizeName(name),
-      amount = Number(formTotal),
-      count = parcelled ? Number(parcelCount) : 1,
-      monthly = Math.round((amount / count) * 100) / 100,
-      typedPhone = (f.get("phone") || "").replace(/\D/g, ""),
-      known = contacts.find((c) => c.normalized_name === normalized),
-      finalPhone = typedPhone || known?.phone || null;
-    if (isRecv) {
-      const { error: contactError } = await supabase
-        .from("debtor_contacts")
-        .upsert(
-          {
-            owner_id: owner.id,
-            display_name: name,
-            normalized_name: normalized,
-            phone: finalPhone,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "owner_id,normalized_name" },
-        );
-      if (contactError) return notify("Não foi possível salvar o contato.");
-    }
-    const { error } = await supabase
-      .from("obligations")
-      .insert({
-        owner_id: owner.id,
-        direction,
-        counterparty_name: known?.display_name || name,
-        phone: finalPhone,
-        description: f.get("description"),
-        total_amount: amount,
-        remaining_amount: amount,
-        is_installment: count > 1,
-        installments: count,
-        installment_amount: monthly,
-        paid_installments: 0,
-        next_due_date: f.get("due") || null,
-      });
-    if (error) return notify("Não foi possível salvar.");
-    setOpen(false);
-    setSelectedName("");
-    setPhone("");
-    setFormTotal("");
-    setParcelled(false);
-    load();
-    notify(
-      count > 1
-        ? `Plano de ${count} parcelas criado. Parcela atual: ${money(monthly)}`
-        : isRecv
-          ? "Despesa vinculada ao devedor."
-          : "Obrigação salva no Supabase",
-    );
-  }
-  async function settle(x) {
-    const { error } = await supabase.rpc("advance_obligation_installment", {
-      p_obligation_id: x.id,
-    });
-    if (error) return notify("Não foi possível avançar a parcela.");
-    load();
-    notify(
-      x.paid_installments + 1 >= x.installments
-        ? "Dívida quitada."
-        : `Parcela paga. Próxima: ${(x.paid_installments || 0) + 2}/${x.installments}`,
-    );
-  }
-  const total = items.reduce((a, x) => a + Number(x.remaining_amount), 0),
-    groups = Object.values(
-      items.reduce((a, x) => {
-        const key = normalizeName(x.counterparty_name);
-        if (!a[key])
-          a[key] = {
-            key,
-            name: x.counterparty_name,
-            phone:
-              x.phone || contacts.find((c) => c.normalized_name === key)?.phone,
-            items: [],
-            total: 0,
-            monthly: 0,
-          };
-        a[key].items.push(x);
-        a[key].total += Number(x.remaining_amount);
-        a[key].monthly += Number(x.installment_amount || x.remaining_amount);
-        if (!a[key].phone && x.phone) a[key].phone = x.phone;
-        return a;
-      }, {}),
-    );
-  return (
-    <>
-      <div className="summary-hero">
-        <div>
-          <h2>{isRecv ? "Total a receber" : "Total que eu devo"}</h2>
-          <strong>{money(total)}</strong>
-          <p>
-            {groups.length} pessoa(s) · {items.length} item(ns).
-          </p>
-        </div>
-        <button className="primary" onClick={() => setOpen(!open)}>
-          <Plus />
-          Novo cadastro
-        </button>
-      </div>
-      {open && (
-        <form className="inline-form" onSubmit={add}>
-          <label>
-            {isRecv ? "Nome do devedor" : "Nome do credor"}
-            <input
-              name="name"
-              list={isRecv ? "people-history" : undefined}
-              value={selectedName}
-              onChange={(e) => selectPerson(e.target.value)}
-              required
-              autoComplete="off"
-            />
-            <datalist id="people-history">
-              {contacts.map((c) => (
-                <option value={c.display_name} key={c.id}>
-                  {c.phone || "Sem WhatsApp"}
-                </option>
-              ))}
-            </datalist>
-          </label>
-          <label>
-            Item ou descrição
-            <input name="description" required />
-          </label>
-          <label>
-            Valor total
-            <input
-              value={formTotal}
-              onChange={(e) => setFormTotal(e.target.value)}
-              type="number"
-              step=".01"
-              min="0.01"
-              required
-            />
-          </label>
-          <label>
-            Primeiro vencimento
-            <input name="due" type="date" required />
-          </label>
-          {isRecv && (
-            <label>
-              WhatsApp
-              <input
-                name="phone"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="5511999999999"
-              />
-              <small>
-                {phone
-                  ? "Número vinculado a este devedor"
-                  : "Será salvo para os próximos itens"}
-              </small>
-            </label>
-          )}
-          <label className="installment-toggle">
-            <input
-              type="checkbox"
-              checked={parcelled}
-              onChange={(e) => setParcelled(e.target.checked)}
-            />
-            Parcelado?
-          </label>
-          {parcelled && (
-            <label>
-              Quantidade de parcelas
-              <input
-                type="number"
-                min="2"
-                max="120"
-                value={parcelCount}
-                onChange={(e) => setParcelCount(e.target.value)}
-              />
-              <small>
-                Valor mensal:{" "}
-                {money(Number(formTotal || 0) / Number(parcelCount || 1))}
-              </small>
-            </label>
-          )}
-          <div className="form-actions"><button type="button" onClick={()=>setOpen(false)}>Cancelar</button><button className="primary">Salvar e vincular</button></div>
-        </form>
-      )}
-      <div className="debt-grid grouped">
-        {groups.map((g) => (
-          <DebtorGroup
-            key={g.key}
-            group={g}
-            isRecv={isRecv}
-            settle={settle}
-            notify={notify}
-          />
-        ))}
-        {!groups.length && (
-          <EmptyState text="Nenhum registro cadastrado ainda." />
-        )}
-      </div>
-    </>
-  );
-}
-
-function DebtorGroup({ group, isRecv, settle, notify }) {
-  const [expanded, setExpanded] = useState(true),
-    [sharing,setSharing]=useState(false),
-    cardRef = useRef(null),
-    captureRef=useRef(null);
-  const month = new Date().toLocaleDateString("pt-BR", {
-      month: "long",
-      year: "numeric",
-    }),
-    openItems = group.items.filter((x) => x.status !== "paid");
-  const chargeText = () => `Olá, ${group.name}! Segue o resumo das despesas de ${month}:\n${openItems.map((x) => `• ${x.description} — parcela ${(x.paid_installments || 0) + 1}/${x.installments || 1}: ${money(Number(x.installment_amount || x.remaining_amount))}`).join("\n")}\n\nTotal deste mês: ${money(group.monthly)}\nSaldo total pendente: ${money(group.total)}`;
-  function openWhatsApp(){
-    if(!group.phone)return notify("Cadastre o WhatsApp do devedor para enviar a cobrança.");
-    if(!openItems.length)return notify("Não existem valores pendentes para cobrar.");
-    window.open(`https://wa.me/${String(group.phone).replace(/\D/g,"")}?text=${encodeURIComponent(chargeText())}`,"_blank");
-  }
-  async function downloadCharge() {
-    if(sharing)return;
-    setSharing(true);
-    if(!expanded){setExpanded(true);await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))}
-    const safeName=group.key.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/(^-|-$)/g,"");
-    try {
-      const { default: html2canvas } = await import("html2canvas");
-      const canvas = await html2canvas(captureRef.current, {
-        scale: 2,
-        backgroundColor: "#ffffff",
-        useCORS: true,
-      });
-      const blob = await new Promise((r) => canvas.toBlob(r, "image/png"));
-      if(!blob)throw new Error("Não foi possível gerar a imagem.");
-      const link = document.createElement("a");
-      link.download = `cobranca-${safeName}.png`;
-      link.href = URL.createObjectURL(blob);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(link.href), 5000);
-      notify("Print da cobrança salvo no dispositivo.");
-    } catch(error) {
-      console.error("Falha ao gerar cobrança",error);
-      notify("Não foi possível gerar o print. Tente novamente.");
-    }finally{
-      setSharing(false);
-    }
-  }
-  return (
-    <div className="debt-card debtor-group" ref={cardRef} data-charge-card={group.key}>
-      <div className="charge-export-stage" aria-hidden="true"><div className="charge-export-card" ref={captureRef}><div className="charge-export-title"><FileText/><strong>Resumo de Débitos</strong></div><div className="charge-export-client"><b>Cliente:</b><span>{group.name}</span></div><div className="charge-export-items">{openItems.map(item=><div className="charge-export-line" key={item.id}><div><strong>{item.description}</strong><small>({item.next_due_date?new Date(item.next_due_date+"T12:00").toLocaleDateString("pt-BR"):"Sem vencimento"})</small></div><b>{money(Number(item.remaining_amount||item.installment_amount||0))}</b></div>)}</div><div className="charge-export-total"><span>VALOR TOTAL EM ABERTO</span><strong>{money(group.total)}</strong></div><small className="charge-export-date">Resumo gerado em {new Date().toLocaleDateString("pt-BR")}</small></div></div>
-      <button className="group-head" onClick={() => setExpanded(!expanded)}>
-        <div className="debt-avatar">{group.name[0]}</div>
-        <div>
-          <h3>{group.name}</h3>
-          <span>
-            {group.items.length} item(ns)
-            {group.phone ? " · WhatsApp salvo" : ""}
-          </span>
-        </div>
-        <strong>{money(group.monthly)}</strong>
-        <ChevronRight className={expanded ? "rotated" : ""} />
-      </button>
-      {expanded && (
-        <div className="debt-items">
-          {group.items.map((x) => (
-            <div
-              className={x.status === "paid" ? "debt-line paid" : "debt-line"}
-              key={x.id}
-            >
-              <div>
-                <strong>{x.description}</strong>
-                <small>
-                  Parcela {(x.paid_installments || 0) + 1}/{x.installments || 1}
-                  {" · "}
-                  {x.next_due_date
-                    ? new Date(x.next_due_date + "T12:00").toLocaleDateString(
-                        "pt-BR",
-                      )
-                    : "Sem vencimento"}
-                </small>
-              </div>
-              <b>{money(Number(x.installment_amount || x.remaining_amount))}</b>
-              <button disabled={x.status === "paid"} onClick={() => settle(x)}>
-                <Check />
-                {x.status === "paid"
-                  ? "Recebido"
-                  : isRecv
-                    ? "Receber"
-                    : "Pagar"}
-              </button>
-            </div>
-          ))}
-          <div className="group-total">
-            <span>Total deste mês · saldo {money(group.total)}</span>
-            <strong>{money(group.monthly)}</strong>
-          </div>
-        </div>
-      )}
-      <div className="card-actions group-actions">
-        {isRecv && (
-          <><button className="charge-print" disabled={!openItems.length||sharing} onClick={downloadCharge}><Download/>{sharing?"Gerando print…":"Baixar print"}</button><button className="whatsapp" disabled={!group.phone||!openItems.length} onClick={openWhatsApp}><Send/>Enviar WhatsApp</button></>
-        )}
-      </div>
-    </div>
-  );
-}
-
 function nextCardDue(card){if(!card)return"";const now=new Date(),target=new Date(now.getFullYear(),now.getMonth()+(now.getDate()>card.due_day?1:0),1),last=new Date(target.getFullYear(),target.getMonth()+1,0).getDate();target.setDate(Math.min(card.due_day,last));return `${target.getFullYear()}-${String(target.getMonth()+1).padStart(2,"0")}-${String(target.getDate()).padStart(2,"0")}`}
 function bankLogo(bank){const key=normalizeText(bank),domains=[["inter","inter.co"],["neon","neon.com.br"],["santander","santander.com.br"],["nubank","nubank.com.br"],["itau","itau.com.br"],["bradesco","bradesco.com.br"],["caixa","caixa.gov.br"],["bancodobrasil","bb.com.br"],["c6","c6bank.com.br"],["picpay","picpay.com"],["mercadopago","mercadopago.com.br"]],found=domains.find(([name])=>key.includes(name));return found?`https://www.google.com/s2/favicons?domain=${found[1]}&sz=128`:null}
 function bankCardTheme(bank){
@@ -1682,139 +1166,9 @@ function CardDetail({card,purchases,back,reload,notify}){
   const[dialog,setDialog]=useState(null),[selected,setSelected]=useState([]),open=purchases.filter(p=>p.status==='open'),totals=calculateCardPayment(purchases),currentTotal=totals.current,remainingTotal=totals.remaining;
   function toggle(id){setSelected(v=>v.includes(id)?v.filter(x=>x!==id):[...v,id])}
   async function pay(all){const{data,error}=await supabase.rpc('pay_card_purchases',{p_card_id:card.id,p_purchase_ids:all?null:selected,p_pay_all:all});if(error)return notify('Não foi possível registrar o pagamento.');setDialog(null);setSelected([]);await reload();notify(all?`Cartão quitado: ${data} compra(s).`:`Pagamento parcial registrado em ${data} compra(s).`)}
-  return <div className="card-detail"><button className="back-button" onClick={back}><ArrowDownLeft/>Voltar aos cartões</button><div className="card-detail-head"><div><span>{card.bank}</span><h2>{card.name}</h2><p>Fecha dia {card.closing_day} · vence dia {card.due_day}</p></div><div><small>Parcela do mês</small><strong>{money(currentTotal)}</strong><span>Saldo total {money(remainingTotal)}</span></div><button className="primary" disabled={!open.length} onClick={()=>setDialog('choose')}><Check/>Pagar</button></div><div className="page-panel"><div className="panel-title"><div><h2>Histórico de compras</h2><p>{purchases.length} compra(s) registradas</p></div></div><div className="purchase-history"><div className="purchase-row header"><span>Compra</span><span>Responsável</span><span>Valor total</span><span>Parcelas</span><span>Parcela atual</span><span>Status</span></div>{purchases.map(p=><div className="purchase-row" key={p.id}><div><strong>{p.description}</strong><small>{new Date(p.first_due_date+'T12:00').toLocaleDateString('pt-BR')}</small></div><span>{p.purchased_by}</span><b>{money(Number(p.total_amount))}</b><span>{Math.min(p.paid_installments+1,p.installment_count)}/{p.installment_count}</span><b>{money(Number(p.installment_amount))}</b><i className={p.status}>{p.status==='paid'?'Pago':'Em aberto'}</i></div>)}{!purchases.length&&<EmptyState text="Nenhuma compra neste cartão."/>}</div></div>{dialog&&<div className="payment-dialog-bg"><div className="payment-dialog"><div className="modal-head"><div><h2>Como deseja pagar?</h2><p>{dialog==='choose'?'Escolha entre quitar o cartão ou selecionar parcelas.':'Selecione as compras que serão pagas neste mês.'}</p></div><button onClick={()=>{setDialog(null);setSelected([])}}><X/></button></div>{dialog==='choose'?<div className="payment-options"><button onClick={()=>setDialog('total')}><ShieldCheck/><strong>Pagar total</strong><span>Quitar todas as compras em débito · {money(remainingTotal)}</span></button><button onClick={()=>setDialog('partial')}><FileText/><strong>Pagamento parcial</strong><span>Escolher as parcelas atuais que serão pagas</span></button></div>:dialog==='total'?<div className="confirm-total"><AlertTriangle/><h3>Confirmar quitação total?</h3><p>Todas as {open.length} compras em aberto serão marcadas como pagas. Valor pendente: <strong>{money(remainingTotal)}</strong>.</p><button className="primary" onClick={()=>pay(true)}>Confirmar pagamento total</button></div>:<><div className="partial-list">{open.map(p=><label key={p.id}><input type="checkbox" checked={selected.includes(p.id)} onChange={()=>toggle(p.id)}/><span><strong>{p.description}</strong><small>{p.purchased_by} · parcela {p.paid_installments+1}/{p.installment_count}</small></span><b>{money(Number(p.installment_amount))}</b></label>)}</div><div className="partial-footer"><span>Selecionado: <strong>{money(calculateCardPayment(purchases,selected).current)}</strong></span><button className="primary" disabled={!selected.length} onClick={()=>pay(false)}>Pagar selecionados</button></div></>}</div></div>}</div>
+  return <div className="card-detail"><button className="back-button" onClick={back}><ArrowDownLeft/>Voltar aos cartões</button><div className="card-detail-head"><div><span>{card.bank}</span><h2>{card.name}</h2><p>Fecha dia {card.closing_day} · vence dia {card.due_day}</p></div><div><small>Parcela do mês</small><strong>{money(currentTotal)}</strong><span>Saldo total {money(remainingTotal)}</span></div><button className="primary" disabled={!open.length} onClick={()=>setDialog('choose')}><Check/>Pagar</button></div><div className="page-panel"><div className="panel-title"><div><h2>Histórico de compras</h2><p>{purchases.length} compra(s) registradas</p></div></div><div className="purchase-history"><div className="purchase-row header"><span>Compra</span><span>Responsável</span><span>Valor total</span><span>Parcelas</span><span>Parcela atual</span><span>Status</span></div>{purchases.map(p=><div className="purchase-row" key={p.id}><div><strong>{p.description}</strong><small>{new Date(cardInstallmentDue(p)+'T12:00').toLocaleDateString('pt-BR')}</small></div><span>{p.purchased_by}</span><b>{money(Number(p.total_amount))}</b><span>{Math.min(p.paid_installments+1,p.installment_count)}/{p.installment_count}</span><b>{money(Number(p.installment_amount))}</b><i className={p.status}>{p.status==='paid'?'Pago':'Em aberto'}</i></div>)}{!purchases.length&&<EmptyState text="Nenhuma compra neste cartão."/>}</div></div>{dialog&&<div className="payment-dialog-bg"><div className="payment-dialog"><div className="modal-head"><div><h2>Como deseja pagar?</h2><p>{dialog==='choose'?'Escolha entre quitar o cartão ou selecionar parcelas.':'Selecione as compras que serão pagas neste mês.'}</p></div><button onClick={()=>{setDialog(null);setSelected([])}}><X/></button></div>{dialog==='choose'?<div className="payment-options"><button onClick={()=>setDialog('total')}><ShieldCheck/><strong>Pagar total</strong><span>Quitar todas as compras em débito · {money(remainingTotal)}</span></button><button onClick={()=>setDialog('partial')}><FileText/><strong>Pagamento parcial</strong><span>Escolher as parcelas atuais que serão pagas</span></button></div>:dialog==='total'?<div className="confirm-total"><AlertTriangle/><h3>Confirmar quitação total?</h3><p>Todas as {open.length} compras em aberto serão marcadas como pagas. Valor pendente: <strong>{money(remainingTotal)}</strong>.</p><button className="primary" onClick={()=>pay(true)}>Confirmar pagamento total</button></div>:<><div className="partial-list">{open.map(p=><label key={p.id}><input type="checkbox" checked={selected.includes(p.id)} onChange={()=>toggle(p.id)}/><span><strong>{p.description}</strong><small>{p.purchased_by} · parcela {p.paid_installments+1}/{p.installment_count}</small></span><b>{money(Number(p.installment_amount))}</b></label>)}</div><div className="partial-footer"><span>Selecionado: <strong>{money(calculateCardPayment(purchases,selected).current)}</strong></span><button className="primary" disabled={!selected.length} onClick={()=>pay(false)}>Pagar selecionados</button></div></>}</div></div>}</div>
 }
 
-function CalendarModule({ owner, tx }) {
-  const [events, setEvents] = useState([]),
-    [viewDate,setViewDate]=useState(()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),1)}),
-    year = viewDate.getFullYear(),
-    month = viewDate.getMonth(),
-    leading = new Date(year,month,1).getDay(),
-    days = Array.from(
-      { length: new Date(year, month + 1, 0).getDate() },
-      (_, i) => i + 1,
-    );
-  const changeMonth=(amount)=>setViewDate(d=>new Date(d.getFullYear(),d.getMonth()+amount,1));
-  useEffect(() => {
-    (async () => {
-      const start = new Date(year, month, 1).toISOString().slice(0, 10),
-        end = new Date(year, month + 1, 0).toISOString().slice(0, 10);
-      const [{ data: obligations }, { data: purchases }, {data:transactions}, {data:subscriptions}] = await Promise.all([
-        supabase
-          .from("obligations")
-          .select("*")
-          .eq("owner_id", owner.id)
-          .gte("next_due_date", start)
-          .lte("next_due_date", end)
-          .neq("status", "paid"),
-        supabase
-          .from("card_purchases")
-          .select("*,cards(name)")
-          .eq("owner_id", owner.id)
-          .lte("first_due_date", end)
-          .eq("status", "open"),
-        supabase.from("transactions").select("*").eq("owner_id",owner.id).lte("transaction_date",end).neq("status","cancelled"),
-        supabase.from("subscriptions").select("*").eq("owner_id",owner.id).eq("active",true),
-      ]);
-      setEvents([
-        ...(obligations || []).map((x) => ({
-          id: x.id,
-          day: Number(x.next_due_date.slice(8, 10)),
-          type: x.direction === "receivable" ? "in" : "out",
-          label: `${x.counterparty_name}: ${money(Number(x.installment_amount))}`,
-        })),
-        ...(purchases || []).flatMap((x) => {const first=new Date(x.first_due_date+"T12:00"),elapsed=(year-first.getFullYear())*12+month-first.getMonth(),installment=elapsed+1;if(elapsed<0||installment>x.installment_count||installment<=Number(x.paid_installments||0))return[];const last=new Date(year,month+1,0).getDate();return [{
-          id: `cartao-${x.id}-${year}-${month}`,
-          day: Math.min(first.getDate(),last),
-          type: "out",
-          label: `${x.cards?.name || "Cartão"} · ${installment}/${x.installment_count}: ${money(Number(x.installment_amount))}`,
-        }]}),
-        ...(transactions||[]).flatMap(x=>{const first=new Date(x.transaction_date+"T12:00"),elapsed=(year-first.getFullYear())*12+month-first.getMonth();if(x.is_recurring&&x.recurrence_active){if(elapsed<0||(x.recurrence_end_date&&x.recurrence_end_date<start))return[];return[{id:`mov-rec-${x.id}-${year}-${month}`,day:Math.min(Number(x.recurrence_day||first.getDate()),new Date(year,month+1,0).getDate()),type:x.transaction_type==="income"?"in":"out",label:`${x.name} · recorrente`}]}if(x.is_installment){if(elapsed<0||elapsed>=Number(x.installment_count||1))return[];return[{id:`mov-${x.id}-${elapsed}`,day:first.getDate(),type:x.transaction_type==="income"?"in":"out",label:`${x.name} · ${elapsed+1}/${x.installment_count}`}]}if(x.transaction_date<start||x.transaction_date>end)return[];return[{id:`mov-${x.id}`,day:first.getDate(),type:x.transaction_type==="income"?"in":"out",label:x.name}]}),
-        ...(subscriptions||[]).map(x=>({id:`assinatura-${x.id}-${year}-${month}`,day:Math.min(Number(x.due_day||1),new Date(year,month+1,0).getDate()),type:"out",label:`${x.name}: ${money(Number(x.amount))}`})),
-      ]);
-    })();
-  }, [owner.id, year, month]);
-  return (
-    <div className="page-panel">
-      <div className="page-head">
-        <div>
-          <h2>Calendário financeiro</h2>
-          <p className="calendar-month">{viewDate.toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}</p>
-        </div>
-        <div className="calendar-navigation"><button onClick={()=>changeMonth(-1)} aria-label="Mês anterior"><ChevronRight/></button><button onClick={()=>{const d=new Date();setViewDate(new Date(d.getFullYear(),d.getMonth(),1))}}>Mês atual</button><button onClick={()=>changeMonth(1)} aria-label="Próximo mês"><ChevronRight/></button></div>
-      </div>
-      <div className="calendar-weekdays">{["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"].map(x=><span key={x}>{x}</span>)}</div>
-      <div className="calendar-grid">
-        {Array.from({length:leading},(_,i)=><div className="calendar-day empty" key={`vazio-${i}`}/>) }
-        {days.map((d) => (
-          <div className="calendar-day" key={d}>
-            <b>{d}</b>
-            {events
-              .filter((x) => x.day === d)
-              .map((x) => (
-                <span className={x.type} key={x.id} title={x.label}>
-                  {x.label}
-                </span>
-              ))}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-export function ReportsModule({ tx }) {
-  const inc = tx
-      .filter((x) => x.type === "in")
-      .reduce((a, x) => a + x.value, 0),
-    out = tx.filter((x) => x.type === "out").reduce((a, x) => a + x.value, 0);
-  function csv() {
-    const body = [
-      "Nome,Categoria,Data,Tipo,Valor",
-      ...tx.map(
-        (x) => `"${x.name}","${x.cat}","${x.date}",${x.type},${x.value}`,
-      ),
-    ].join("\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([body], { type: "text/csv" }));
-    a.download = "finance-hub.csv";
-    a.click();
-    URL.revokeObjectURL(a.href);
-  }
-  return (
-    <div className="page-panel">
-      <div className="page-head">
-        <div>
-          <h2>Relatórios</h2>
-          <p>Resumo baseado nas movimentações reais.</p>
-        </div>
-        <button className="primary" onClick={csv} disabled={!tx.length}>
-          <Download />
-          Exportar CSV
-        </button>
-      </div>
-      <div className="report-grid">
-        <div>
-          <span>Receitas</span>
-          <strong className="pos">{money(inc)}</strong>
-        </div>
-        <div>
-          <span>Despesas</span>
-          <strong className="neg">{money(out)}</strong>
-        </div>
-        <div>
-          <span>Resultado</span>
-          <strong>{money(inc - out)}</strong>
-        </div>
-        <div>
-          <span>Lançamentos</span>
-          <strong>{tx.length}</strong>
-        </div>
-      </div>
-      <Transactions rows={tx} open={null} />
-    </div>
-  );
-}
 function FinancialIntelligence({owner,tx,notify,refresh,ask}){
   const[tab,setTab]=useState("visao"),[goals,setGoals]=useState([]),[goalOpen,setGoalOpen]=useState(false),[editingGoal,setEditingGoal]=useState(null),[simulation,setSimulation]=useState(null);
   async function load(){const{data}=await supabase.from("financial_goals").select("*").eq("owner_id",owner.id).neq("status","cancelled").order("target_date");setGoals(data||[])}

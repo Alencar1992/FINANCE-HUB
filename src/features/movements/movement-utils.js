@@ -1,3 +1,5 @@
+import { cardInstallmentDue } from "../../lib/finance";
+
 export function formatMovementDate(value) {
   return value
     ? new Date(`${value}T12:00`).toLocaleDateString("pt-BR", {
@@ -39,7 +41,7 @@ export function mapLinkedMovements(obligations = [], purchases = [], charges = [
       name: `${item.cards?.name || "Cartão"} · ${item.description}`,
       cat: `Cartão · ${item.purchased_by}`,
       value: Number(item.installment_amount),
-      date: formatMovementDate(item.first_due_date),
+      date: formatMovementDate(cardInstallmentDue(item)),
       type: "out",
       status:
         item.status === "paid"
