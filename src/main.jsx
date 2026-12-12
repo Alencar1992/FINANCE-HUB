@@ -80,10 +80,9 @@ import {
   getProfileAssetSignedUrl,
   runSalarySchedule,
 } from "./features/app-shell/app-shell-service";
-import {
-  Transactions,
-  UnifiedMovements,
-} from "./features/movements/UnifiedMovements";
+import { UnifiedMovements } from "./features/movements/UnifiedMovements";
+import { ReportsModule } from "./features/reports/ReportsModule";
+import { downloadBlob as exportDownload } from "./lib/download";
 import {
   calculateCardPayment,
   calculateSavings,
@@ -96,7 +95,6 @@ import {
   summarizeCashflow,
 } from "./lib/finance";
 
-const exportDownload=(blob,name)=>{const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download=name;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),3000)};
 const exportCell=value=>typeof value==="object"&&value!==null?JSON.stringify(value):value??"";
 const exportCsv=rows=>{const headers=[...new Set(rows.flatMap(row=>Object.keys(row)))],quote=value=>`"${String(exportCell(value)).replaceAll('"','""')}"`;return [headers.map(quote).join(";"),...rows.map(row=>headers.map(key=>quote(row[key])).join(";"))].join("\n")};
 const categoryRules=[
@@ -1767,58 +1765,6 @@ function CalendarModule({ owner, tx }) {
           </div>
         ))}
       </div>
-    </div>
-  );
-}
-export function ReportsModule({ tx }) {
-  const inc = tx
-      .filter((x) => x.type === "in")
-      .reduce((a, x) => a + x.value, 0),
-    out = tx.filter((x) => x.type === "out").reduce((a, x) => a + x.value, 0);
-  function csv() {
-    const body = [
-      "Nome,Categoria,Data,Tipo,Valor",
-      ...tx.map(
-        (x) => `"${x.name}","${x.cat}","${x.date}",${x.type},${x.value}`,
-      ),
-    ].join("\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([body], { type: "text/csv" }));
-    a.download = "finance-hub.csv";
-    a.click();
-    URL.revokeObjectURL(a.href);
-  }
-  return (
-    <div className="page-panel">
-      <div className="page-head">
-        <div>
-          <h2>Relatórios</h2>
-          <p>Resumo baseado nas movimentações reais.</p>
-        </div>
-        <button className="primary" onClick={csv} disabled={!tx.length}>
-          <Download />
-          Exportar CSV
-        </button>
-      </div>
-      <div className="report-grid">
-        <div>
-          <span>Receitas</span>
-          <strong className="pos">{money(inc)}</strong>
-        </div>
-        <div>
-          <span>Despesas</span>
-          <strong className="neg">{money(out)}</strong>
-        </div>
-        <div>
-          <span>Resultado</span>
-          <strong>{money(inc - out)}</strong>
-        </div>
-        <div>
-          <span>Lançamentos</span>
-          <strong>{tx.length}</strong>
-        </div>
-      </div>
-      <Transactions rows={tx} open={null} />
     </div>
   );
 }
