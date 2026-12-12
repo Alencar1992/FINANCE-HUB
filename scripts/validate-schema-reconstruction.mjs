@@ -35,16 +35,17 @@ const expectedFiles = [
   '20260903182636_atomic_salary_processing.sql',
   '20260903190230_atomic_universal_movement_edit.sql',
   '20261211211805_make_finance_hub_mfa_optional.sql',
+  '20261212022154_debt_responsibles.sql',
 ];
 const expected = {
-  migrations: 31,
-  tables: 24,
-  columns: 273,
-  constraints: 127,
-  indexes: 58,
-  policies: 51,
-  triggers: 22,
-  functions: 14,
+  migrations: 32,
+  tables: 25,
+  columns: 283,
+  constraints: 136,
+  indexes: 65,
+  policies: 52,
+  triggers: 23,
+  functions: 17,
 };
 
 const bootstrap = `
@@ -410,9 +411,13 @@ if (universalRpcSecurity.rows.length !== 2 || universalRpcSecurity.rows.some(row
   throw new Error('Contrato de segurança das RPCs universais está incorreto.');
 }
 
+const peopleChecks = await readFile(new URL('../supabase/tests/issue_32_debt_people.sql', import.meta.url), 'utf8');
+await db.exec(peopleChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B__', ownerB));
+
 console.table(actual);
 console.log(`OK: as ${actual.migrations} migrations reconstruíram o catálogo público esperado.`);
 console.log('OK: sessão por senha, isolamento de dados e arquivos e bloqueio de identidades anônimas validados.');
 console.log('OK: salário/reserva atômicos, idempotentes e com rollback completo validados.');
 console.log('OK: edição universal sincronizada, idempotente e com rollback completo validada.');
+console.log('OK: responsáveis isolados por conta, alteração de padrão e histórico protegido.');
 await db.close();

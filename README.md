@@ -25,3 +25,9 @@ Cada push em `main` executa o workflow de GitHub Pages. Em **Settings → Pages*
 O login do Finance Hub exige uma conta identificada e sessão autenticada por e-mail e senha. O aplicativo não exige mais o código do autenticador. A confirmação do e-mail e a recuperação de senha permanecem; as políticas de Row Level Security limitam dados e arquivos ao proprietário. Identidades anônimas antigas podem ser convertidas, mas não acessam dados privados antes disso.
 
 O plano de publicação e reversão está em [`docs/security/issue-28-password-login.md`](docs/security/issue-28-password-login.md). A [issue #4](https://github.com/Alencar1992/FINANCE-HUB/issues/4) documenta o requisito anterior de MFA.
+
+## Responsáveis e eliminação de despesas
+
+Em **Eliminar despesas → Gerenciar pessoas**, cadastre nomes individualmente ou em lote e defina o responsável padrão da conta. Em uma lista vazia, o primeiro nome vira padrão. Essa lista é privada. Arquivar remove o nome das novas despesas, mas mantém as dívidas vinculadas. Em **Eu devo**, o credor e o responsável são campos separados. Compras e dívidas antigas sem vínculo podem receber um responsável pela edição em Movimentações.
+
+**Coletar dívidas** consulta cartões e dívidas diretas em aberto para a pessoa escolhida, sem criar registros nem alterar caixa ou baixas. Gastos manuais são registros do plano e ficam com total separado. A migração da issue #32 é aditiva e deve entrar antes do frontend. Se for preciso reverter o frontend, mantenha o schema e os dados novos até decidir como tratar os vínculos; nomes iniciais são cadastrados por conta, não pela migração pública.

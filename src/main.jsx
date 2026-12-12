@@ -64,6 +64,8 @@ import "./bank-cards.css";
 import "./finance-orbit.css";
 import { supabase } from "./lib/supabase";
 import ExpenseElimination from "./ExpenseElimination";
+import { DebtPeopleProvider, DebtPersonField, useDebtPeople } from "./features/debts/DebtPeople";
+import "./features/debts/debt-people.css";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AuthGate } from "./features/auth/AuthGate";
 import { APP_URL, authErrorPt } from "./features/auth/auth-utils";
@@ -407,12 +409,14 @@ function FinanceApp({ owner }) {
             <UnifiedMovements owner={owner} baseRows={filtered} open={() => setModal("transaction")} notify={notify} refresh={loadTransactions}/>
           ) : page === "Me devem" ? (
             <ObligationsPage
+              key="receivable"
               owner={owner}
               direction="receivable"
               notify={notify}
             />
           ) : page === "Eu devo" ? (
             <ObligationsPage
+              key="payable"
               owner={owner}
               direction="payable"
               notify={notify}
@@ -424,7 +428,7 @@ function FinanceApp({ owner }) {
           ) : page === "Relatórios" ? (
             <ReportsModule tx={tx} />
           ) : page === "Eliminar despesas" ? (
-            <ExpenseElimination owner={owner} notify={notify}/>
+            <ExpenseElimination owner={owner} notify={notify} ask={ask}/>
           ) : page === "Inteligência" ? (
             <FinancialIntelligence owner={owner} tx={tx} notify={notify} refresh={loadTransactions} ask={ask}/>
           ) : page === "Streamings" ? (
@@ -1196,6 +1200,7 @@ function ObligationsPage({ owner, direction, notify }) {
     [formTotal, setFormTotal] = useState(""),
     [parcelCount, setParcelCount] = useState(2);
   const isRecv = direction === "receivable";
+  const { people } = useDebtPeople();
   async function load() {
     const [{ data: i }, { data: c }] = await Promise.all([
       supabase
@@ -1227,8 +1232,10 @@ function ObligationsPage({ owner, direction, notify }) {
   }
   async function add(e) {
     e.preventDefault();
-    const f = new FormData(e.currentTarget),
-      name = f.get("name").trim(),
+    const f = new FormData(e.currentTarget);
+    const responsible = people.find(row => row.active && row.id === f.get("responsible_id"));
+    if (!responsible) return notify("Selecione uma pessoa ou adicione um nome à lista de responsáveis.");
+    const name = isRecv ? responsible.name : String(f.get("name") || "").trim(),
       normalized = normalizeName(name),
       amount = Number(formTotal),
       count = parcelled ? Number(parcelCount) : 1,
@@ -1236,6 +1243,7 @@ function ObligationsPage({ owner, direction, notify }) {
       typedPhone = (f.get("phone") || "").replace(/\D/g, ""),
       known = contacts.find((c) => c.normalized_name === normalized),
       finalPhone = typedPhone || known?.phone || null;
+    if (!name) return notify("Informe o nome do credor.");
     if (isRecv) {
       const { error: contactError } = await supabase
         .from("debtor_contacts")
@@ -1257,6 +1265,7 @@ function ObligationsPage({ owner, direction, notify }) {
         owner_id: owner.id,
         direction,
         counterparty_name: known?.display_name || name,
+        responsible_id: responsible.id,
         phone: finalPhone,
         description: f.get("description"),
         total_amount: amount,
@@ -1297,13 +1306,15 @@ function ObligationsPage({ owner, direction, notify }) {
   const total = items.reduce((a, x) => a + Number(x.remaining_amount), 0),
     groups = Object.values(
       items.reduce((a, x) => {
-        const key = normalizeName(x.counterparty_name);
+        const person = isRecv && people.find(row => row.id === x.responsible_id);
+        const name = person?.name || x.counterparty_name;
+        const key = person ? `person:${person.id}` : `name:${normalizeName(name)}`;
         if (!a[key])
           a[key] = {
             key,
-            name: x.counterparty_name,
+            name,
             phone:
-              x.phone || contacts.find((c) => c.normalized_name === key)?.phone,
+              x.phone || contacts.find((c) => c.normalized_name === normalizeName(name))?.phone,
             items: [],
             total: 0,
             monthly: 0,
@@ -1332,28 +1343,21 @@ function ObligationsPage({ owner, direction, notify }) {
       </div>
       {open && (
         <form className="inline-form" onSubmit={add}>
-          <label>
-            {isRecv ? "Nome do devedor" : "Nome do credor"}
+          {!isRecv && <label>
+            Nome do credor
             <input
               name="name"
-              list={isRecv ? "people-history" : undefined}
               value={selectedName}
               onChange={(e) => selectPerson(e.target.value)}
               required
               autoComplete="off"
             />
-            <datalist id="people-history">
-              {contacts.map((c) => (
-                <option value={c.display_name} key={c.id}>
-                  {c.phone || "Sem WhatsApp"}
-                </option>
-              ))}
-            </datalist>
-          </label>
+          </label>}
           <label>
             Item ou descrição
             <input name="description" required />
           </label>
+          <DebtPersonField onSelect={isRecv ? selectPerson : undefined} />
           <label>
             Valor total
             <input
@@ -1554,6 +1558,7 @@ function bankCardTheme(bank){
 }
 const maskedCardNumber=id=>`••••  ••••  ••••  ${String(id||"0000").replace(/[^a-z0-9]/gi,"").slice(-4).toUpperCase().padStart(4,"0")}`;
 function CardsModule({ owner, notify }) {
+  const { people } = useDebtPeople();
   const [cards, setCards] = useState([]),
     [purchases, setPurchases] = useState([]),
     [open, setOpen] = useState(false),
@@ -1598,7 +1603,9 @@ function CardsModule({ owner, notify }) {
     e.preventDefault();
     const f = new FormData(e.currentTarget), count = Number(purchaseCount || 1), total = Number(purchaseTotal), monthly = Math.round(total / count * 100) / 100;
     const chosen=cards.find(c=>c.id===purchaseCardId),due=nextCardDue(chosen);
-    const { error } = await supabase.from("card_purchases").insert({owner_id:owner.id,card_id:purchaseCardId,description:f.get("description"),purchased_by:f.get("purchased_by")||"Próprio",total_amount:total,installment_count:count,installment_amount:monthly,first_due_date:due});
+    const responsible = people.find(row => row.active && row.id === f.get("responsible_id"));
+    if (!responsible) return notify("Selecione uma pessoa ou adicione um nome à lista de responsáveis.");
+    const { error } = await supabase.from("card_purchases").insert({owner_id:owner.id,card_id:purchaseCardId,description:f.get("description"),purchased_by:responsible.name,responsible_id:responsible.id,total_amount:total,installment_count:count,installment_amount:monthly,first_due_date:due});
     if(error)return notify("Erro ao cadastrar compra.");
     setPurchaseOpen(false);setPurchaseTotal("");setPurchaseCount(1);load();notify(`Compra cadastrada: ${count}x de ${money(monthly)}`);
   }
@@ -1641,7 +1648,7 @@ function CardsModule({ owner, notify }) {
           <div className="form-actions"><button type="button" onClick={()=>setOpen(false)}>Cancelar</button><button className="primary">Salvar cartão</button></div>
         </form>
       )}
-      {purchaseOpen&&<form className="inline-form" onSubmit={addPurchase}><label>Cartão<select value={purchaseCardId} onChange={e=>setPurchaseCardId(e.target.value)} required>{cards.map(c=><option value={c.id} key={c.id}>{c.name} · {c.bank}</option>)}</select></label><label>Compra<input name="description" required/></label><label>Quem deve?<input name="purchased_by" placeholder="Próprio, Marcelo..." required/></label><label>Valor total<input type="number" min=".01" step=".01" value={purchaseTotal} onChange={e=>setPurchaseTotal(e.target.value)} required/></label><label>Parcelas<input type="number" min="1" max="120" value={purchaseCount} onChange={e=>setPurchaseCount(e.target.value)} required/><small>Parcela mensal: {money(Number(purchaseTotal||0)/Number(purchaseCount||1))}</small></label><label>Vencimento automático<input value={nextCardDue(cards.find(c=>c.id===purchaseCardId))} readOnly/><small>Definido pelo vencimento do cartão selecionado</small></label><div className="form-actions"><button type="button" onClick={()=>setPurchaseOpen(false)}>Cancelar</button><button className="primary">Salvar compra</button></div></form>}
+      {purchaseOpen&&<form className="inline-form" onSubmit={addPurchase}><label>Cartão<select value={purchaseCardId} onChange={e=>setPurchaseCardId(e.target.value)} required>{cards.map(c=><option value={c.id} key={c.id}>{c.name} · {c.bank}</option>)}</select></label><label>Compra<input name="description" required/></label><DebtPersonField /><label>Valor total<input type="number" min=".01" step=".01" value={purchaseTotal} onChange={e=>setPurchaseTotal(e.target.value)} required/></label><label>Parcelas<input type="number" min="1" max="120" value={purchaseCount} onChange={e=>setPurchaseCount(e.target.value)} required/><small>Parcela mensal: {money(Number(purchaseTotal||0)/Number(purchaseCount||1))}</small></label><label>Vencimento automático<input value={nextCardDue(cards.find(c=>c.id===purchaseCardId))} readOnly/><small>Definido pelo vencimento do cartão selecionado</small></label><div className="form-actions"><button type="button" onClick={()=>setPurchaseOpen(false)}>Cancelar</button><button className="primary">Salvar compra</button></div></form>}
       <div className="cards-grid">
         {cards.map((c) => (
           <button
@@ -1886,13 +1893,14 @@ const exportGroups=[
   {id:"subscriptions",label:"Assinaturas e cobranças",tables:[["subscriptions","Assinaturas","created_at"],["subscription_charges","Cobranças de assinaturas","due_date"]]},
   {id:"investments",label:"Investimentos e metas",tables:[["investments","Investimentos","invested_at"],["investment_snapshots","Posições dos investimentos","reference_month"],["financial_goals","Metas financeiras","target_date"]]},
   {id:"salary",label:"Salário",tables:[["salary_settings","Configurações de salário","updated_at"],["salary_events","Eventos de salário","reference_month"]]},
+  {id:"debt-plan",label:"Gastos do plano e responsáveis",tables:[["expense_plan_items","Gastos do plano","created_at"],["debt_people","Responsáveis",null]]},
   {id:"functions",label:"Funções personalizadas",tables:[["custom_modules","Funções personalizadas","created_at"],["custom_module_entries","Registros personalizados","created_at"]]},
   {id:"streaming",label:"Streamings, perfis e aparelhos",tables:[["streaming_access_profiles","Perfis de streaming","created_at"],["streaming_access_devices","Aparelhos de streaming","created_at"],["streaming_access_events","Alertas de streaming","received_at"]]},
 ];
 function DataExportPanel({owner,notify}){
   const[group,setGroup]=useState("all"),[start,setStart]=useState(""),[end,setEnd]=useState(""),[busy,setBusy]=useState("");
   const selected=group==="all"?exportGroups:exportGroups.filter(item=>item.id===group);
-  async function collect(){const specs=selected.flatMap(item=>item.tables),endExclusive=end?new Date(`${end}T12:00:00`):null;if(endExclusive)endExclusive.setDate(endExclusive.getDate()+1);return Promise.all(specs.map(async([table,label,dateField])=>{let query=supabase.from(table).select("*").eq("owner_id",owner.id).order(dateField,{ascending:true});if(start)query=query.gte(dateField,start);if(endExclusive)query=query.lt(dateField,endExclusive.toISOString().slice(0,10));const{data,error}=await query;if(error)throw new Error(label);return{table,label,rows:data||[]}}))}
+  async function collect(){const specs=selected.flatMap(item=>item.tables),endExclusive=end?new Date(`${end}T12:00:00`):null;if(endExclusive)endExclusive.setDate(endExclusive.getDate()+1);return Promise.all(specs.map(async([table,label,dateField])=>{let query=supabase.from(table).select("*").eq("owner_id",owner.id).order(dateField||"name",{ascending:true});if(dateField&&start)query=query.gte(dateField,start);if(dateField&&endExclusive)query=query.lt(dateField,endExclusive.toISOString().slice(0,10));const{data,error}=await query;if(error)throw new Error(label);return{table,label,rows:data||[]}}))}
   async function run(format){
     if(start&&end&&start>end)return notify("A data inicial não pode ser posterior à data final.");setBusy(format);
     try{const datasets=await collect(),stamp=new Date().toISOString().slice(0,10),nonEmpty=datasets.filter(item=>item.rows.length);if(!nonEmpty.length)return notify("Nenhum dado foi encontrado para os filtros escolhidos.");
@@ -2032,4 +2040,4 @@ function AppDialog({ dialog, onAnswer }) {
   </div>;
 }
 
-createRoot(document.getElementById("root")).render(<ErrorBoundary><AuthGate renderApp={(owner) => <FinanceApp owner={owner} />} /></ErrorBoundary>);
+createRoot(document.getElementById("root")).render(<ErrorBoundary><AuthGate renderApp={(owner) => <DebtPeopleProvider key={owner.id} ownerId={owner.id}><FinanceApp owner={owner} /></DebtPeopleProvider>} /></ErrorBoundary>);

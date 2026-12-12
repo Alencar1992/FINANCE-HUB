@@ -130,4 +130,14 @@ describe("tela unificada de movimentações", () => {
       "purchase-1",
     );
   });
+
+  it("permite informar um credor diferente ao converter uma dívida vinculada em valor a pagar", async () => {
+    const debt = { id: "ob-1", description: "Conserto", direction: "receivable", counterparty_name: "Pessoa inicial", responsible_id: "person-1", total_amount: 100, remaining_amount: 100, installment_amount: 100, installments: 1, next_due_date: "2026-12-20", status: "open" };
+    service.fetchLinkedMovements.mockResolvedValue([{ data: [debt] }, emptySource, emptySource]);
+    service.fetchMovementSource.mockResolvedValue({ data: debt });
+    render(<UnifiedMovements owner={{ id: "owner-1" }} baseRows={[]} open={vi.fn()} notify={vi.fn()} refresh={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Editar movimentação" }));
+    fireEvent.change(await screen.findByLabelText("Tipo financeiro"), { target: { value: "payable" } });
+    expect(screen.getByLabelText("Credor")).not.toHaveAttribute("readonly");
+  });
 });
