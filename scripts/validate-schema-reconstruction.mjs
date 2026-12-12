@@ -37,16 +37,17 @@ const expectedFiles = [
   '20261211211805_make_finance_hub_mfa_optional.sql',
   '20261212022154_debt_responsibles.sql',
   '20261212122008_expense_plan_holder.sql',
+  '20261212124626_delivery_diary.sql',
 ];
 const expected = {
-  migrations: 33,
-  tables: 26,
-  columns: 285,
-  constraints: 139,
-  indexes: 66,
-  policies: 54,
-  triggers: 24,
-  functions: 19,
+  migrations: 34,
+  tables: 29,
+  columns: 302,
+  constraints: 157,
+  indexes: 75,
+  policies: 57,
+  triggers: 27,
+  functions: 21,
 };
 
 const bootstrap = `
@@ -147,7 +148,7 @@ const actual = {
   indexes: await scalar(db, `select count(*) from pg_indexes where schemaname='public'`),
   policies: await scalar(db, `select count(*) from pg_policies where schemaname='public'`),
   triggers: await scalar(db, `select count(*) from pg_trigger t join pg_class c on c.oid=t.tgrelid join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and not t.tgisinternal`),
-  functions: await scalar(db, `select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname in ('public','private') and p.prokind='f'`),
+  functions: await scalar(db, `select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname in ('public','private','delivery_internal') and p.prokind='f'`),
 };
 
 const differences = Object.entries(expected)
@@ -417,11 +418,15 @@ await db.exec(peopleChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER
 const holderChecks = await readFile(new URL('../supabase/tests/issue_35_expense_plan_holder.sql', import.meta.url), 'utf8');
 await db.exec(holderChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B__', ownerB));
 
+const deliveryChecks = await readFile(new URL('../supabase/tests/issue_33_delivery_diary.sql', import.meta.url), 'utf8');
+await db.exec(deliveryChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B__', ownerB));
+
 console.table(actual);
 console.log(`OK: as ${actual.migrations} migrations reconstruíram o catálogo público esperado.`);
 console.log('OK: sessão por senha, isolamento de dados e arquivos e bloqueio de identidades anônimas validados.');
 console.log('OK: salário/reserva atômicos, idempotentes e com rollback completo validados.');
 console.log('OK: edição universal sincronizada, idempotente e com rollback completo validada.');
 console.log('OK: responsáveis isolados por conta, alteração de padrão e histórico protegido.');
+console.log('OK: diário de entregas isolado por conta, gravado atomicamente e separado do caixa.');
 console.log('OK: titular fixo por conta, proteção de gastos legados e isolamento do plano.');
 await db.close();

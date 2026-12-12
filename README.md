@@ -37,3 +37,11 @@ Em **Eliminar despesas → Gerenciar pessoas**, cadastre nomes individualmente o
 Desde a issue #35, cada plano pessoal tem um titular definido uma vez na abertura de **Eliminar despesas**. Esse vínculo é independente da pessoa padrão de novos lançamentos e exige confirmação. A coleta usa só dívidas com vínculo explícito ao titular; registros antigos sem vínculo podem ser corrigidos em **Movimentações**. Registros de outras pessoas continuam preservados, mas não entram no plano nem nos seus totais.
 
 Aplicar a migração `expense_plan_holder` antes de publicar o frontend da #35. A configuração não é preenchida por migração. Para reverter a aplicação, manter a migração aditiva e a escolha já registrada; a versão anterior não consegue registrar novos gastos de terceiros no plano já configurado.
+
+## Diário de entregas
+
+Em **Entregas** no menu lateral (celular: **Mais → Entregas**), cadastre as plataformas e registre um dia por data. Informe a quilometragem total uma vez e os ganhos brutos separadamente por plataforma. O rendimento em km/L e o preço em R$/L são opcionais e ficam vinculados ao dia; alterações em um registro não mudam outros dias. Arquivar um app impede seu uso em novos dias sem remover os ganhos anteriores.
+
+O resumo usa a semana de segunda a domingo ou o mês civil da data selecionada. Os custos são estimados por dia e arredondados em centavos antes da soma. Se algum dia não tiver rendimento, o total estimado de litros não é exibido; se faltar preço ou rendimento, o custo total e o líquido ficam indisponíveis. Nada do diário gera movimentações no caixa.
+
+A migração aditiva da [issue #33](https://github.com/Alencar1992/FINANCE-HUB/issues/33) deve ser aplicada antes da publicação do frontend. Apenas contas autenticadas e identificadas podem consultar suas próprias entregas via RLS. O salvamento de um dia com seus ganhos ocorre em transação, com auditoria e controle de edição concorrente. Preserve a migração e os registros caso seja preciso reverter o frontend; o schema interno não deve ser exposto na Data API. Verifique as regras de cálculo e de acesso com `npm run quality`.
