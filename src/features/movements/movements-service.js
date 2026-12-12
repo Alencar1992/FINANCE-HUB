@@ -54,11 +54,13 @@ export function fetchMovementSource(ownerId, sourceType, sourceId) {
 export function updateFinancialMovement(ownerId, sourceType, sourceId, payload) {
   requireOwnerId(ownerId);
   requireSource(sourceType);
-  return supabase.rpc("update_financial_movement", {
+  const { responsible_id: responsibleId, ...financePayload } = payload;
+  return supabase.rpc(responsibleId ? "update_debt_movement" : "update_financial_movement", {
     p_owner_id: ownerId,
     p_source_type: sourceType,
     p_source_id: sourceId,
-    p_payload: payload,
+    p_payload: financePayload,
+    ...(responsibleId ? { p_responsible_id: responsibleId } : {}),
   });
 }
 

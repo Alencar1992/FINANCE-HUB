@@ -1,18 +1,112 @@
-import React,{useEffect,useMemo,useState}from"react";
-import{AlertTriangle,Check,Fuel,Pencil,PiggyBank,Plus,Target,Trash2,TrendingUp,X}from"lucide-react";
-import{supabase}from"./lib/supabase";
-import{money as brl,simulateExpensePlan as simulate}from"./lib/finance";
-export default function ExpenseElimination({owner,notify}){const[items,setItems]=useState([]),[s,setS]=useState({tapioca_income:0,monthly_fuel:0,initial_reserve:0,minimum_reserve:0,delivery_hours_week:0,delivery_net_hour:0,exit_date:null}),[mode,setMode]=useState("payoff"),[edit,setEdit]=useState(null),[loading,setLoading]=useState(true);
-async function load(){setLoading(true);const[{data:rows},{data:cfg}]=await Promise.all([supabase.from("expense_plan_items").select("*").eq("owner_id",owner.id).neq("status","deleted").order("created_at"),supabase.from("expense_plan_settings").select("*").eq("owner_id",owner.id).maybeSingle()]);if(cfg)setS(cfg);setItems(rows||[]);setLoading(false)}useEffect(()=>{load()},[owner.id]);
-const plan=useMemo(()=>simulate(items,s,mode),[items,s,mode]),total=items.reduce((a,x)=>a+(x.total_installments-x.current_installment+1)*x.installment_amount,0),delivery=Number(s.delivery_hours_week||0)*4.33*Number(s.delivery_net_hour||0),december=plan.at(-1)||{},protectedBalance=Number(december.reserve||0)-Number(december.remaining||0);
-async function saveSettings(){const{data,error}=await supabase.from("expense_plan_settings").upsert({...s,owner_id:owner.id,updated_at:new Date().toISOString()},{onConflict:"owner_id"}).select().single();if(error)return notify("Não foi possível salvar o plano.");setS(data);notify("Plano atualizado.")}
-async function saveItem(e){e.preventDefault();const f=new FormData(e.currentTarget),row={owner_id:owner.id,name:f.get("name"),creditor:f.get("creditor")||"Cartão",current_installment:+f.get("current"),total_installments:+f.get("total"),installment_amount:+f.get("amount"),updated_at:new Date().toISOString()};const{error}=edit?.id?await supabase.from("expense_plan_items").update(row).eq("id",edit.id).eq("owner_id",owner.id):await supabase.from("expense_plan_items").insert(row);if(error)return notify("Não foi possível salvar a despesa.");setEdit(null);await load();notify("Despesa salva.")}
-async function remove(x){if(!confirm(`Excluir ${x.name} deste plano?`))return;await supabase.from("expense_plan_items").update({status:"deleted"}).eq("id",x.id).eq("owner_id",owner.id);load()}
-if(loading)return <div className="module-empty">Carregando seu plano…</div>;return <div className="elimination-page"><section className="elimination-hero"><div><small>PLANO DE SAÍDA{s.exit_date?` · ${new Date(s.exit_date+"T12:00").toLocaleDateString("pt-BR",{day:"2-digit",month:"long"})}`:""}</small><h2>Transforme a renda extra em liberdade mensal.</h2><p>Primeiro cartão e combustível. Depois, reserva e eliminação das parcelas.</p></div><div><span>Saldo parcelado</span><strong>{brl(total)}</strong><small>{items.length} despesas ativas</small></div></section><div className="plan-alert"><AlertTriangle/><span><strong>O primeiro mês exige atenção.</strong> As parcelas consomem {brl(plan[0]?.regular)} dos {brl(s.tapioca_income)}. Informe o combustível para ver o saldo real.</span></div>
-<section className="elimination-settings"><label>Renda da tapiocaria<input type="number" step=".01" value={s.tapioca_income} onChange={e=>setS(v=>({...v,tapioca_income:e.target.value}))}/></label><label>Combustível mensal<input type="number" step=".01" value={s.monthly_fuel} onChange={e=>setS(v=>({...v,monthly_fuel:e.target.value}))}/></label><label>Reserva mínima<input type="number" step=".01" value={s.minimum_reserve} onChange={e=>setS(v=>({...v,minimum_reserve:e.target.value}))}/></label><button className="primary" onClick={saveSettings}><Check/>Salvar</button></section>
-<div className="strategy-switch"><button className={mode==="payoff"?"active":""} onClick={()=>setMode("payoff")}><Target/><span><strong>Modelo Quitação</strong><small>Encerra primeiro os menores saldos.</small></span></button><button className={mode==="advance"?"active":""} onClick={()=>setMode("advance")}><TrendingUp/><span><strong>Modelo Adiantamentos</strong><small>Adianta as maiores mensalidades.</small></span></button><button className={mode==="save"?"active":""} onClick={()=>setMode("save")}><PiggyBank/><span><strong>Guardar até dezembro</strong><small>Paga mês a mês e acumula toda a sobra.</small></span></button></div>
-<section className="projection-grid">{plan.map(r=><article key={r.month}><div><strong>{r.month}</strong><span>{brl(r.remaining)} restantes</span></div><p><span>Parcelas</span><b>{brl(r.regular)}</b></p><p><span>{mode==="save"?"Guardado no mês":"Extra"}</span><b className="green">{brl(mode==="save"?r.saved:r.extra)}</b></p><p><span>Reserva acumulada</span><b>{brl(r.reserve)}</b></p><i><b style={{width:`${Math.max(3,100-r.remaining/Math.max(total,1)*100)}%`}}/></i></article>)}</section>
-{mode==="save"&&<section className="termination-projection"><div><small>RESCISÃO PROJETADA · DEZEMBRO</small><h3>Seu fundo particular de saída</h3><p>Como não haverá rescisão da tapiocaria, este é o valor formado pelas sobras mensais.</p></div><span><small>Valor guardado</small><strong>{brl(december.reserve)}</strong></span><span><small>Dívidas após dezembro</small><strong className="debt">{brl(december.remaining)}</strong></span><span className="net"><small>Saldo protegido após pagar tudo</small><strong>{brl(protectedBalance)}</strong></span></section>}
-<section className="delivery-scenario"><div><Fuel/><span><small>PROJEÇÃO APÓS A TAPIOCARIA</small><h3>Entregas por aplicativo</h3><p>Simulação editável; não é tratada como renda garantida.</p></span></div><label>Horas por semana<input type="number" value={s.delivery_hours_week} onChange={e=>setS(v=>({...v,delivery_hours_week:e.target.value}))}/></label><label>Líquido por hora<input type="number" step=".01" value={s.delivery_net_hour} onChange={e=>setS(v=>({...v,delivery_net_hour:e.target.value}))}/></label><div><small>Estimativa mensal</small><strong>{brl(delivery)}</strong><span>antes de manutenção extraordinária</span></div></section>
-<section className="expense-list"><div className="panel-title"><div><h3>Parcelamentos cadastrados</h3><p>Base: julho de 2026.</p></div><button className="primary" onClick={()=>setEdit({})}><Plus/>Adicionar</button></div>{items.map(x=><article key={x.id}><em>{x.logo_url?<img src={x.logo_url} alt={`Logo ${x.name}`} loading="lazy" onError={e=>{e.currentTarget.hidden=true;e.currentTarget.nextElementSibling.hidden=false}}/>:null}<b hidden={Boolean(x.logo_url)}>{x.name[0]}</b></em><div><strong>{x.name}</strong><small>{x.creditor} · {x.current_installment}/{x.total_installments}</small></div><b>{brl(x.installment_amount)}</b><span>{brl((x.total_installments-x.current_installment+1)*x.installment_amount)} restantes</span><button onClick={()=>setEdit(x)}><Pencil/></button><button className="danger" onClick={()=>remove(x)}><Trash2/></button></article>)}</section>
-{edit&&<div className="plan-modal-bg"><form className="plan-modal" onSubmit={saveItem}><div><h3>{edit.id?"Editar despesa":"Nova despesa"}</h3><button type="button" onClick={()=>setEdit(null)}><X/></button></div><label>Nome<input name="name" required defaultValue={edit.name}/></label><label>Credor/cartão<input name="creditor" defaultValue={edit.creditor}/></label><section><label>Parcela atual<input name="current" type="number" min="1" required defaultValue={edit.current_installment||1}/></label><label>Total<input name="total" type="number" min="1" required defaultValue={edit.total_installments||1}/></label></section><label>Valor<input name="amount" type="number" step=".01" min=".01" required defaultValue={edit.installment_amount}/></label><button className="primary"><Check/>Salvar despesa</button></form></div>}</div>}
+import { useEffect, useState } from "react";
+import { Pencil, Plus, Search, Target, Trash2 } from "lucide-react";
+import { supabase } from "./lib/supabase";
+import { money, parseBRNumber, roundMoney } from "./lib/finance";
+import { DebtPersonField, ManageDebtPeople, useDebtPeople } from "./features/debts/DebtPeople";
+import { collectDebts } from "./features/debts/debt-service";
+
+const labelDate = value => value ? new Date(`${value.slice(0, 10)}T12:00:00`).toLocaleDateString("pt-BR") : "Sem vencimento";
+const rowBalance = row => roundMoney((row.total_installments - row.current_installment + 1) * Number(row.installment_amount));
+const moneyInputPattern = /^(?:\d+(?:[,.]\d{1,2})?|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?)$/;
+
+export default function ExpenseElimination({ owner, notify, ask }) {
+  const [items, setItems] = useState([]);
+  const [loadState, setLoadState] = useState("loading");
+  const [saving, setSaving] = useState(false);
+  const [edit, setEdit] = useState(null);
+  const [collection, setCollection] = useState(null);
+  const [collecting, setCollecting] = useState(false);
+  const [searchError, setSearchError] = useState("");
+  const [selectedId, setSelectedId] = useState(null);
+  const { people, defaultId, status } = useDebtPeople();
+  const selected = people.find(row => row.id === (selectedId ?? defaultId));
+  const total = roundMoney(items.filter(row => row.status === "active").reduce((sum, row) => sum + rowBalance(row), 0));
+  const manualItems = selected ? items.filter(row => row.status === "active" && row.responsible_id === selected.id) : [];
+  const manualTotal = roundMoney(manualItems.reduce((sum, row) => sum + rowBalance(row), 0));
+
+  async function load() {
+    const { data, error } = await supabase.from("expense_plan_items").select("*").eq("owner_id", owner.id).neq("status", "deleted").order("created_at", { ascending: false });
+    if (error) { setLoadState("error"); return; }
+    setItems(data ?? []);
+    setLoadState("ready");
+  }
+  useEffect(() => { load(); }, [owner.id]);
+
+  async function save(event) {
+    event.preventDefault();
+    if (saving) return;
+    const form = new FormData(event.currentTarget);
+    const responsibleId = form.get("responsible_id");
+    if (!people.some(row => row.id === responsibleId && (row.active || row.id === edit.responsible_id))) return notify("Selecione uma pessoa ou adicione um novo nome à lista.");
+    const amountText = String(form.get("amount") ?? "").trim();
+    const amount = moneyInputPattern.test(amountText) ? parseBRNumber(amountText.includes(",") || !/^\d{1,3}(?:\.\d{3})+$/.test(amountText) ? amountText : amountText.replaceAll(".", "")) : NaN;
+    const current = Number(form.get("current"));
+    const count = Number(form.get("count"));
+    const name = String(form.get("description")).trim();
+    if (!name || !Number.isFinite(amount) || roundMoney(amount) <= 0 || amount >= 1e12 || !Number.isInteger(current) || !Number.isInteger(count) || current < 1 || count < current || count > 120) return notify("Confira a descrição, o valor e a quantidade de parcelas.");
+    setSaving(true);
+    try {
+      const row = { owner_id: owner.id, name, creditor: String(form.get("creditor")).trim() || "Não informado", expense_date: form.get("date"), responsible_id: responsibleId, installment_amount: roundMoney(amount), current_installment: current, total_installments: count, updated_at: new Date().toISOString() };
+      const query = supabase.from("expense_plan_items");
+      const { error } = edit.id ? await query.update(row).eq("owner_id", owner.id).eq("id", edit.id).select("id").single() : await query.insert(row);
+      if (error) return notify("Não foi possível salvar o gasto.");
+      setEdit(null);
+      await load();
+      notify("Gasto salvo no plano. Nenhum lançamento foi criado no caixa.");
+    } finally { setSaving(false); }
+  }
+
+  async function archive(row) {
+    if (!await ask({ title: "Tirar gasto do plano?", message: "O gasto não será mais exibido no plano. Nenhuma dívida ou movimentação será alterada.", confirmLabel: "Tirar do plano", tone: "danger" })) return;
+    const { error } = await supabase.from("expense_plan_items").update({ status: "deleted" }).eq("owner_id", owner.id).eq("id", row.id).select("id").single();
+    if (error) return notify("Não foi possível tirar o gasto do plano.");
+    await load();
+  }
+
+  async function collect(event) {
+    event.preventDefault();
+    if (!selected || collecting) return;
+    setCollection(null); setSearchError(""); setCollecting(true);
+    try { setCollection({ ...await collectDebts(owner.id, selected), person: selected.name }); }
+    catch { setSearchError("Não foi possível consultar todas as origens. Tente novamente."); }
+    finally { setCollecting(false); }
+  }
+
+  return <div className="elimination-page">
+    <section className="elimination-hero"><div><small>CONTROLE DE DÍVIDAS</small><h2>Eliminar despesas</h2><p>Registre gastos do plano ou consulte as dívidas já lançadas em outros módulos.</p></div><div><span>Saldo dos gastos do plano</span><strong>{money(total)}</strong></div></section>
+    <section className="expense-list debt-workspace" aria-label="Dívidas em aberto">
+      <div className="panel-title"><div><h3>Dívidas em aberto por responsável</h3><p>Compras de cartão e dívidas diretas. A consulta não cria lançamentos e não dá baixa.</p></div></div>
+      {status === "ready" && !people.length && <p>Cadastre a primeira pessoa em “Gerenciar pessoas”. Ela passa a ser a seleção padrão.</p>}
+      <form className="debt-collect-form" onSubmit={collect}>
+        <label>Pessoa<select value={selected?.id ?? ""} disabled={collecting} onChange={event => { setSelectedId(event.target.value); setCollection(null); setSearchError(""); }}><option value="">Selecione uma pessoa</option>{people.map(row => <option key={row.id} value={row.id}>{row.name}{row.active ? "" : " (arquivado)"}</option>)}</select></label>
+        <button className="primary" disabled={!selected || collecting || status !== "ready"}><Search />{collecting ? "Consultando…" : "Coletar dívidas"}</button>
+      </form>
+      {searchError && <p role="alert">{searchError}</p>}
+      {collection && <div aria-live="polite" className="debt-results"><strong>{collection.person}: {money(collection.total)} em aberto</strong>
+        {!collection.items.length && <p>Nenhuma dívida em aberto encontrada.</p>}
+        <ul>{collection.items.map(row => <li key={row.key}><div><b>{row.label}</b><small>{row.source} · {labelDate(row.due)}{row.installment ? ` · Parcela ${row.installment}` : ""}</small></div><strong>{money(row.amount)}</strong></li>)}</ul>
+        {manualItems.length > 0 && <><strong>{money(manualTotal)} em gastos manuais da pessoa (fora do total coletado)</strong><ul>{manualItems.map(row => <li key={row.id}><b>{row.name}</b><strong>{money(rowBalance(row))}</strong></li>)}</ul></>}
+      </div>}
+      <ManageDebtPeople />
+    </section>
+    <section className="expense-list"><div className="panel-title"><div><h3>Gastos do plano</h3><p>Registros manuais, separados do caixa e do total coletado.</p></div><button className="primary" onClick={() => setEdit({})}><Plus />Registrar gasto</button></div>
+      {loadState === "loading" && <p>Carregando gastos…</p>}
+      {loadState === "error" && <p role="alert">Não foi possível carregar os gastos. <button onClick={load}>Tentar novamente</button></p>}
+      {loadState === "ready" && !items.length && <p>Nenhum gasto registrado no plano.</p>}
+      {items.map(row => <article key={row.id}><em><Target /></em><div><strong>{row.name}</strong><small>{people.find(person => person.id === row.responsible_id)?.name || "Responsável não informado"} · {row.creditor} · {row.expense_date ? labelDate(row.expense_date) : "Sem data registrada"}</small></div><b>{money(rowBalance(row))}</b><span>{row.status === "paid" ? "Pago" : `Parcela ${row.current_installment}/${row.total_installments}`}</span><button onClick={() => setEdit(row)} aria-label={`Editar ${row.name}`}><Pencil /></button><button className="danger" onClick={() => archive(row)} aria-label={`Tirar ${row.name} do plano`}><Trash2 /></button></article>)}
+    </section>
+    {edit && <section className="expense-list debt-workspace" aria-label={edit.id ? "Editar gasto" : "Novo gasto"}>
+      <h3>{edit.id ? "Editar gasto" : "Novo gasto"}</h3>
+      <form className="inline-form" key={edit.id || "new"} onSubmit={save}>
+        <label>Descrição<input name="description" defaultValue={edit.name} maxLength={160} required /></label>
+        <label>Credor ou cartão<input name="creditor" defaultValue={edit.creditor} maxLength={120} /></label>
+        <DebtPersonField initialId={edit.id ? edit.responsible_id : undefined} />
+        <label>Data do gasto<input name="date" type="date" defaultValue={edit.expense_date || new Date(edit.created_at || Date.now()).toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" })} required /></label>
+        <label>Valor da parcela (R$)<input name="amount" inputMode="decimal" defaultValue={edit.installment_amount ? String(edit.installment_amount).replace(".", ",") : ""} required /></label>
+        <label>Parcela atual<input name="current" type="number" min="1" max="120" defaultValue={edit.current_installment || 1} required /></label>
+        <label>Quantidade de parcelas<input name="count" type="number" min="1" max="120" defaultValue={edit.total_installments || 1} required /></label>
+        <div className="form-actions"><button type="button" disabled={saving} onClick={() => setEdit(null)}>Cancelar</button><button className="primary" disabled={saving || status !== "ready"}>{saving ? "Salvando…" : "Salvar gasto"}</button></div>
+      </form>
+    </section>}
+  </div>;
+}

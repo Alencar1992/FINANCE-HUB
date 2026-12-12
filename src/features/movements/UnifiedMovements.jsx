@@ -8,6 +8,7 @@ import {
   X,
 } from "lucide-react";
 import { money, parseBRNumber } from "../../lib/finance";
+import { DebtPersonField } from "../debts/DebtPeople";
 import {
   fetchLinkedMovements,
   fetchMovementSource,
@@ -132,6 +133,8 @@ export function Transactions({ rows, open, onEdit }) {
 export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
   const [linked, setLinked] = useState([]);
   const [editing, setEditing] = useState(null);
+  const [obligationDirection, setObligationDirection] = useState("");
+  const [editPhone, setEditPhone] = useState("");
   const [editValue, setEditValue] = useState("");
   const [saving, setSaving] = useState(false);
 
@@ -167,6 +170,8 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
       sourceType,
       sourceLabel: row.sourceLabel || "Movimentação manual",
     });
+    setObligationDirection(sourceType === "obligation" ? data.direction : "");
+    setEditPhone(data.phone || "");
     setEditValue(
       movementValue(sourceType, data).toFixed(2).replace(".", ","),
     );
@@ -189,6 +194,10 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
         value,
         editing,
       );
+      const responsibleId = form.get("responsible_id");
+      if (responsibleId === "other") return notify("Adicione o novo responsável à lista antes de salvar.");
+      if (responsibleId) payload.responsible_id = responsibleId;
+      if (editing.sourceType === "card_purchase") payload.purchased_by = editing.purchased_by;
       const { error } = await updateFinancialMovement(
         owner.id,
         editing.sourceType,
@@ -282,32 +291,31 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
                 </label>
               </>
             )}
-            {(isObligation || isCard || isStreaming) && (
+            {(isObligation || isStreaming) && (
               <label>
                 {isObligation
-                  ? "Pessoa ou empresa"
-                  : isCard
-                    ? "Responsável pela compra"
-                    : "Participante"}
+                  ? obligationDirection === "payable" ? "Credor" : "Nome do devedor"
+                  : "Participante"}
                 <input
                   name="counterparty"
+                  readOnly={isObligation && obligationDirection === "receivable" && Boolean(editing.responsible_id)}
                   defaultValue={
                     isObligation
                       ? editing.counterparty_name
-                      : isCard
-                        ? editing.purchased_by
-                        : editing.participant_name
+                      : editing.participant_name
                   }
                   required
                 />
               </label>
             )}
+            {(isObligation || isCard) && <DebtPersonField initialId={editing.responsible_id ?? null} legacyName={isCard ? editing.purchased_by : editing.direction === "receivable" ? editing.counterparty_name : null} required={Boolean(editing.responsible_id)} onSelect={isObligation && obligationDirection === "receivable" ? () => setEditPhone("") : undefined} />}
             {(isObligation || isStreaming) && (
               <label>
                 WhatsApp
                 <input
                   name="phone"
-                  defaultValue={editing.phone || ""}
+                  value={editPhone}
+                  onChange={event => setEditPhone(event.target.value)}
                   inputMode="tel"
                   placeholder="5511999999999"
                 />
@@ -392,7 +400,7 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
             {isObligation && (
               <label>
                 Tipo financeiro
-                <select name="direction" defaultValue={editing.direction}>
+                <select name="direction" value={obligationDirection} onChange={event => { setObligationDirection(event.target.value); setEditPhone(""); }}>
                   <option value="receivable">Valor a receber</option>
                   <option value="payable">Valor a pagar</option>
                 </select>

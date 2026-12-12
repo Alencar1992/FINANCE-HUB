@@ -1,0 +1,19 @@
+.debt-workspace { padding: 1rem; }
+.debt-collect-form, .debt-people-manager form, .debt-person-add { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.debt-collect-form label, .debt-people-manager label, .debt-person-field label { display: grid; gap: .4rem; color: var(--text); font-weight: 600; }
+.debt-collect-form select, .debt-people-manager input, .debt-people-manager textarea, .debt-person-field select, .debt-person-field input {
+  min-width: 0; width: 100%; min-height: 42px; padding: .5rem .65rem; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); color: var(--text);
+}
+.debt-people-manager { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: .75rem; }
+.debt-people-manager summary { cursor: pointer; color: var(--violet); font-weight: 700; }
+.debt-person-add { margin-top: .45rem; }
+.debt-people-bulk { margin-top: .75rem; }
+.debt-person-add button, .debt-people-manager button { border: 1px solid var(--border); border-radius: 8px; padding: .5rem .65rem; background: var(--surface); color: var(--text); min-height: 40px; }
+.debt-results { margin-top: 1rem; }
+.debt-results ul, .debt-people-manager ul { list-style: none; padding: 0; }
+.debt-results li, .debt-people-manager li { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: .6rem 0; border-bottom: 1px solid var(--border); }
+.debt-results li { justify-content: space-between; }
+.debt-results small { display: block; color: var(--muted); }
+.debt-people-manager li > span { flex: 1 0 10rem; overflow-wrap: anywhere; }
+.debt-person-field { min-width: 0; }
+@media (max-width: 600px) { .debt-collect-form > * { width: 100%; } }
