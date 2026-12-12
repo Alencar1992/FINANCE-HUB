@@ -36,17 +36,18 @@ const expectedFiles = [
   '20260903190230_atomic_universal_movement_edit.sql',
   '20261211211805_make_finance_hub_mfa_optional.sql',
   '20261212022154_debt_responsibles.sql',
-  '20261212024838_delivery_diary.sql',
+  '20261212122008_expense_plan_holder.sql',
+  '20261212124626_delivery_diary.sql',
 ];
 const expected = {
-  migrations: 33,
-  tables: 28,
-  columns: 300,
-  constraints: 154,
-  indexes: 74,
-  policies: 55,
-  triggers: 26,
-  functions: 19,
+  migrations: 34,
+  tables: 29,
+  columns: 302,
+  constraints: 157,
+  indexes: 75,
+  policies: 57,
+  triggers: 27,
+  functions: 21,
 };
 
 const bootstrap = `
@@ -414,6 +415,8 @@ if (universalRpcSecurity.rows.length !== 2 || universalRpcSecurity.rows.some(row
 
 const peopleChecks = await readFile(new URL('../supabase/tests/issue_32_debt_people.sql', import.meta.url), 'utf8');
 await db.exec(peopleChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B__', ownerB));
+const holderChecks = await readFile(new URL('../supabase/tests/issue_35_expense_plan_holder.sql', import.meta.url), 'utf8');
+await db.exec(holderChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B__', ownerB));
 
 const deliveryChecks = await readFile(new URL('../supabase/tests/issue_33_delivery_diary.sql', import.meta.url), 'utf8');
 await db.exec(deliveryChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B__', ownerB));
@@ -425,4 +428,5 @@ console.log('OK: salário/reserva atômicos, idempotentes e com rollback complet
 console.log('OK: edição universal sincronizada, idempotente e com rollback completo validada.');
 console.log('OK: responsáveis isolados por conta, alteração de padrão e histórico protegido.');
 console.log('OK: diário de entregas isolado por conta, gravado atomicamente e separado do caixa.');
+console.log('OK: titular fixo por conta, proteção de gastos legados e isolamento do plano.');
 await db.close();

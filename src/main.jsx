@@ -119,7 +119,6 @@ const nav = [
   ["Cartões", CreditCard],
   ["Me devem", UserRound],
   ["Eu devo", ArrowDownLeft],
-  ["Calendário", CalendarDays],
   ["Relatórios", ChartNoAxesCombined],
   ["Entregas", Bike],
   ["Inteligência", BrainCircuit],
@@ -241,7 +240,7 @@ function FinanceApp({ owner }) {
   useEffect(() => {loadTransactions();const refresh=()=>loadTransactions();addEventListener("finance-data-changed",refresh);return()=>removeEventListener("finance-data-changed",refresh)}, [owner.id]);
   async function loadCustomModules(){const{data}=await fetchActiveCustomModules(owner.id);setCustomModules(data||[])}
   useEffect(()=>{loadCustomModules()},[owner.id]);
-  const visibleNav=[...nav.slice(0,8),...(profile.expense_plan_enabled!==false?[["Eliminar despesas",Target]]:[]),...(profile.streaming_enabled?[["Streamings",Play]]:[]),...customModules.map(m=>[`module:${m.id}`,Sparkles,m.name]),...nav.slice(8)];
+  const visibleNav=[...nav.slice(0,7),...(profile.expense_plan_enabled!==false?[["Eliminar despesas",Target]]:[]),...(profile.streaming_enabled?[["Streamings",Play]]:[]),...customModules.map(m=>[`module:${m.id}`,Sparkles,m.name]),...nav.slice(7)];
   async function addTx(e) {
     e.preventDefault();
     const f = new FormData(e.currentTarget),
@@ -426,8 +425,6 @@ function FinanceApp({ owner }) {
             />
           ) : page === "Cartões" ? (
             <CardsModule owner={owner} notify={notify} />
-          ) : page === "Calendário" ? (
-            <CalendarModule owner={owner} tx={tx} />
           ) : page === "Relatórios" ? (
             <ReportsModule tx={tx} />
           ) : page === "Entregas" ? (
@@ -1697,84 +1694,6 @@ function CardDetail({card,purchases,back,reload,notify}){
   return <div className="card-detail"><button className="back-button" onClick={back}><ArrowDownLeft/>Voltar aos cartões</button><div className="card-detail-head"><div><span>{card.bank}</span><h2>{card.name}</h2><p>Fecha dia {card.closing_day} · vence dia {card.due_day}</p></div><div><small>Parcela do mês</small><strong>{money(currentTotal)}</strong><span>Saldo total {money(remainingTotal)}</span></div><button className="primary" disabled={!open.length} onClick={()=>setDialog('choose')}><Check/>Pagar</button></div><div className="page-panel"><div className="panel-title"><div><h2>Histórico de compras</h2><p>{purchases.length} compra(s) registradas</p></div></div><div className="purchase-history"><div className="purchase-row header"><span>Compra</span><span>Responsável</span><span>Valor total</span><span>Parcelas</span><span>Parcela atual</span><span>Status</span></div>{purchases.map(p=><div className="purchase-row" key={p.id}><div><strong>{p.description}</strong><small>{new Date(p.first_due_date+'T12:00').toLocaleDateString('pt-BR')}</small></div><span>{p.purchased_by}</span><b>{money(Number(p.total_amount))}</b><span>{Math.min(p.paid_installments+1,p.installment_count)}/{p.installment_count}</span><b>{money(Number(p.installment_amount))}</b><i className={p.status}>{p.status==='paid'?'Pago':'Em aberto'}</i></div>)}{!purchases.length&&<EmptyState text="Nenhuma compra neste cartão."/>}</div></div>{dialog&&<div className="payment-dialog-bg"><div className="payment-dialog"><div className="modal-head"><div><h2>Como deseja pagar?</h2><p>{dialog==='choose'?'Escolha entre quitar o cartão ou selecionar parcelas.':'Selecione as compras que serão pagas neste mês.'}</p></div><button onClick={()=>{setDialog(null);setSelected([])}}><X/></button></div>{dialog==='choose'?<div className="payment-options"><button onClick={()=>setDialog('total')}><ShieldCheck/><strong>Pagar total</strong><span>Quitar todas as compras em débito · {money(remainingTotal)}</span></button><button onClick={()=>setDialog('partial')}><FileText/><strong>Pagamento parcial</strong><span>Escolher as parcelas atuais que serão pagas</span></button></div>:dialog==='total'?<div className="confirm-total"><AlertTriangle/><h3>Confirmar quitação total?</h3><p>Todas as {open.length} compras em aberto serão marcadas como pagas. Valor pendente: <strong>{money(remainingTotal)}</strong>.</p><button className="primary" onClick={()=>pay(true)}>Confirmar pagamento total</button></div>:<><div className="partial-list">{open.map(p=><label key={p.id}><input type="checkbox" checked={selected.includes(p.id)} onChange={()=>toggle(p.id)}/><span><strong>{p.description}</strong><small>{p.purchased_by} · parcela {p.paid_installments+1}/{p.installment_count}</small></span><b>{money(Number(p.installment_amount))}</b></label>)}</div><div className="partial-footer"><span>Selecionado: <strong>{money(calculateCardPayment(purchases,selected).current)}</strong></span><button className="primary" disabled={!selected.length} onClick={()=>pay(false)}>Pagar selecionados</button></div></>}</div></div>}</div>
 }
 
-function CalendarModule({ owner, tx }) {
-  const [events, setEvents] = useState([]),
-    [viewDate,setViewDate]=useState(()=>{const d=new Date();return new Date(d.getFullYear(),d.getMonth(),1)}),
-    year = viewDate.getFullYear(),
-    month = viewDate.getMonth(),
-    leading = new Date(year,month,1).getDay(),
-    days = Array.from(
-      { length: new Date(year, month + 1, 0).getDate() },
-      (_, i) => i + 1,
-    );
-  const changeMonth=(amount)=>setViewDate(d=>new Date(d.getFullYear(),d.getMonth()+amount,1));
-  useEffect(() => {
-    (async () => {
-      const start = new Date(year, month, 1).toISOString().slice(0, 10),
-        end = new Date(year, month + 1, 0).toISOString().slice(0, 10);
-      const [{ data: obligations }, { data: purchases }, {data:transactions}, {data:subscriptions}] = await Promise.all([
-        supabase
-          .from("obligations")
-          .select("*")
-          .eq("owner_id", owner.id)
-          .gte("next_due_date", start)
-          .lte("next_due_date", end)
-          .neq("status", "paid"),
-        supabase
-          .from("card_purchases")
-          .select("*,cards(name)")
-          .eq("owner_id", owner.id)
-          .lte("first_due_date", end)
-          .eq("status", "open"),
-        supabase.from("transactions").select("*").eq("owner_id",owner.id).lte("transaction_date",end).neq("status","cancelled"),
-        supabase.from("subscriptions").select("*").eq("owner_id",owner.id).eq("active",true),
-      ]);
-      setEvents([
-        ...(obligations || []).map((x) => ({
-          id: x.id,
-          day: Number(x.next_due_date.slice(8, 10)),
-          type: x.direction === "receivable" ? "in" : "out",
-          label: `${x.counterparty_name}: ${money(Number(x.installment_amount))}`,
-        })),
-        ...(purchases || []).flatMap((x) => {const first=new Date(x.first_due_date+"T12:00"),elapsed=(year-first.getFullYear())*12+month-first.getMonth(),installment=elapsed+1;if(elapsed<0||installment>x.installment_count||installment<=Number(x.paid_installments||0))return[];const last=new Date(year,month+1,0).getDate();return [{
-          id: `cartao-${x.id}-${year}-${month}`,
-          day: Math.min(first.getDate(),last),
-          type: "out",
-          label: `${x.cards?.name || "Cartão"} · ${installment}/${x.installment_count}: ${money(Number(x.installment_amount))}`,
-        }]}),
-        ...(transactions||[]).flatMap(x=>{const first=new Date(x.transaction_date+"T12:00"),elapsed=(year-first.getFullYear())*12+month-first.getMonth();if(x.is_recurring&&x.recurrence_active){if(elapsed<0||(x.recurrence_end_date&&x.recurrence_end_date<start))return[];return[{id:`mov-rec-${x.id}-${year}-${month}`,day:Math.min(Number(x.recurrence_day||first.getDate()),new Date(year,month+1,0).getDate()),type:x.transaction_type==="income"?"in":"out",label:`${x.name} · recorrente`}]}if(x.is_installment){if(elapsed<0||elapsed>=Number(x.installment_count||1))return[];return[{id:`mov-${x.id}-${elapsed}`,day:first.getDate(),type:x.transaction_type==="income"?"in":"out",label:`${x.name} · ${elapsed+1}/${x.installment_count}`}]}if(x.transaction_date<start||x.transaction_date>end)return[];return[{id:`mov-${x.id}`,day:first.getDate(),type:x.transaction_type==="income"?"in":"out",label:x.name}]}),
-        ...(subscriptions||[]).map(x=>({id:`assinatura-${x.id}-${year}-${month}`,day:Math.min(Number(x.due_day||1),new Date(year,month+1,0).getDate()),type:"out",label:`${x.name}: ${money(Number(x.amount))}`})),
-      ]);
-    })();
-  }, [owner.id, year, month]);
-  return (
-    <div className="page-panel">
-      <div className="page-head">
-        <div>
-          <h2>Calendário financeiro</h2>
-          <p className="calendar-month">{viewDate.toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}</p>
-        </div>
-        <div className="calendar-navigation"><button onClick={()=>changeMonth(-1)} aria-label="Mês anterior"><ChevronRight/></button><button onClick={()=>{const d=new Date();setViewDate(new Date(d.getFullYear(),d.getMonth(),1))}}>Mês atual</button><button onClick={()=>changeMonth(1)} aria-label="Próximo mês"><ChevronRight/></button></div>
-      </div>
-      <div className="calendar-weekdays">{["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"].map(x=><span key={x}>{x}</span>)}</div>
-      <div className="calendar-grid">
-        {Array.from({length:leading},(_,i)=><div className="calendar-day empty" key={`vazio-${i}`}/>) }
-        {days.map((d) => (
-          <div className="calendar-day" key={d}>
-            <b>{d}</b>
-            {events
-              .filter((x) => x.day === d)
-              .map((x) => (
-                <span className={x.type} key={x.id} title={x.label}>
-                  {x.label}
-                </span>
-              ))}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
 export function ReportsModule({ tx }) {
   const inc = tx
       .filter((x) => x.type === "in")
