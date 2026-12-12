@@ -36,7 +36,7 @@ const expectedFiles = [
   '20260903190230_atomic_universal_movement_edit.sql',
   '20261211211805_make_finance_hub_mfa_optional.sql',
   '20261212022154_debt_responsibles.sql',
-  '20261212024851_expense_plan_holder.sql',
+  '20261212122008_expense_plan_holder.sql',
 ];
 const expected = {
   migrations: 33,

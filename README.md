@@ -2,6 +2,8 @@
 
 Aplicativo responsivo de controle financeiro pessoal, integrado ao Supabase e instalável como PWA no Android, iPhone, tablet e computador.
 
+O menu não tem mais uma tela de Calendário. Os vencimentos continuam disponíveis nos módulos de origem, como **Me devem**, **Eu devo** e **Cartões**.
+
 ## Executar localmente
 
 ```bash
