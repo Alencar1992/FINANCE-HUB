@@ -6,11 +6,11 @@ export function activePeople(people, selectedId) {
   return people.filter(person => person.active || person.id === selectedId);
 }
 
-export function buildDebtCollection(person, purchases = [], obligations = []) {
+export function buildDebtCollection(person, purchases = [], obligations = [], { includeLegacyNames = true } = {}) {
   const installment = (paid, count) => Number(count) > 1 ? `${Math.min(Number(count), Number(paid || 0) + 1)}/${count}` : null;
   const matches = (row, legacyName) => row.responsible_id
     ? row.responsible_id === person.id
-    : Boolean(legacyName) && normalizePersonName(legacyName) === normalizePersonName(person.name);
+    : includeLegacyNames && Boolean(legacyName) && normalizePersonName(legacyName) === normalizePersonName(person.name);
   const items = new Map();
 
   for (const row of purchases) {
