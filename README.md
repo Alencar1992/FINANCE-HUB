@@ -28,6 +28,10 @@ O login do Finance Hub exige uma conta identificada e sessão autenticada por e-
 
 O plano de publicação e reversão está em [`docs/security/issue-28-password-login.md`](docs/security/issue-28-password-login.md). A [issue #4](https://github.com/Alencar1992/FINANCE-HUB/issues/4) documenta o requisito anterior de MFA.
 
+## Relatórios
+
+Relatórios usa o mesmo componente de listagem de Movimentações, em modo de consulta. O filtro da lista não altera os totais nem o arquivo CSV, que inclui todas as movimentações do resumo.
+
 ## Responsáveis e eliminação de despesas
 
 Em **Eliminar despesas → Gerenciar pessoas**, cadastre nomes individualmente ou em lote e defina o responsável padrão da conta. Em uma lista vazia, o primeiro nome vira padrão. Essa lista é privada. Arquivar remove o nome das novas despesas, mas mantém as dívidas vinculadas. Em **Eu devo**, o credor e o responsável são campos separados. Compras e dívidas antigas sem vínculo podem receber um responsável pela edição em Movimentações.

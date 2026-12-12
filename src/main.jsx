@@ -82,10 +82,9 @@ import {
   getProfileAssetSignedUrl,
   runSalarySchedule,
 } from "./features/app-shell/app-shell-service";
-import {
-  Transactions,
-  UnifiedMovements,
-} from "./features/movements/UnifiedMovements";
+import { UnifiedMovements } from "./features/movements/UnifiedMovements";
+import { ReportsModule } from "./features/reports/ReportsModule";
+import { downloadBlob as exportDownload } from "./lib/download";
 import {
   calculateCardPayment,
   calculateSavings,
@@ -98,7 +97,6 @@ import {
   summarizeCashflow,
 } from "./lib/finance";
 
-const exportDownload=(blob,name)=>{const link=document.createElement("a");link.href=URL.createObjectURL(blob);link.download=name;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(link.href),3000)};
 const exportCell=value=>typeof value==="object"&&value!==null?JSON.stringify(value):value??"";
 const exportCsv=rows=>{const headers=[...new Set(rows.flatMap(row=>Object.keys(row)))],quote=value=>`"${String(exportCell(value)).replaceAll('"','""')}"`;return [headers.map(quote).join(";"),...rows.map(row=>headers.map(key=>quote(row[key])).join(";"))].join("\n")};
 const categoryRules=[
@@ -1694,58 +1692,6 @@ function CardDetail({card,purchases,back,reload,notify}){
   return <div className="card-detail"><button className="back-button" onClick={back}><ArrowDownLeft/>Voltar aos cartões</button><div className="card-detail-head"><div><span>{card.bank}</span><h2>{card.name}</h2><p>Fecha dia {card.closing_day} · vence dia {card.due_day}</p></div><div><small>Parcela do mês</small><strong>{money(currentTotal)}</strong><span>Saldo total {money(remainingTotal)}</span></div><button className="primary" disabled={!open.length} onClick={()=>setDialog('choose')}><Check/>Pagar</button></div><div className="page-panel"><div className="panel-title"><div><h2>Histórico de compras</h2><p>{purchases.length} compra(s) registradas</p></div></div><div className="purchase-history"><div className="purchase-row header"><span>Compra</span><span>Responsável</span><span>Valor total</span><span>Parcelas</span><span>Parcela atual</span><span>Status</span></div>{purchases.map(p=><div className="purchase-row" key={p.id}><div><strong>{p.description}</strong><small>{new Date(p.first_due_date+'T12:00').toLocaleDateString('pt-BR')}</small></div><span>{p.purchased_by}</span><b>{money(Number(p.total_amount))}</b><span>{Math.min(p.paid_installments+1,p.installment_count)}/{p.installment_count}</span><b>{money(Number(p.installment_amount))}</b><i className={p.status}>{p.status==='paid'?'Pago':'Em aberto'}</i></div>)}{!purchases.length&&<EmptyState text="Nenhuma compra neste cartão."/>}</div></div>{dialog&&<div className="payment-dialog-bg"><div className="payment-dialog"><div className="modal-head"><div><h2>Como deseja pagar?</h2><p>{dialog==='choose'?'Escolha entre quitar o cartão ou selecionar parcelas.':'Selecione as compras que serão pagas neste mês.'}</p></div><button onClick={()=>{setDialog(null);setSelected([])}}><X/></button></div>{dialog==='choose'?<div className="payment-options"><button onClick={()=>setDialog('total')}><ShieldCheck/><strong>Pagar total</strong><span>Quitar todas as compras em débito · {money(remainingTotal)}</span></button><button onClick={()=>setDialog('partial')}><FileText/><strong>Pagamento parcial</strong><span>Escolher as parcelas atuais que serão pagas</span></button></div>:dialog==='total'?<div className="confirm-total"><AlertTriangle/><h3>Confirmar quitação total?</h3><p>Todas as {open.length} compras em aberto serão marcadas como pagas. Valor pendente: <strong>{money(remainingTotal)}</strong>.</p><button className="primary" onClick={()=>pay(true)}>Confirmar pagamento total</button></div>:<><div className="partial-list">{open.map(p=><label key={p.id}><input type="checkbox" checked={selected.includes(p.id)} onChange={()=>toggle(p.id)}/><span><strong>{p.description}</strong><small>{p.purchased_by} · parcela {p.paid_installments+1}/{p.installment_count}</small></span><b>{money(Number(p.installment_amount))}</b></label>)}</div><div className="partial-footer"><span>Selecionado: <strong>{money(calculateCardPayment(purchases,selected).current)}</strong></span><button className="primary" disabled={!selected.length} onClick={()=>pay(false)}>Pagar selecionados</button></div></>}</div></div>}</div>
 }
 
-export function ReportsModule({ tx }) {
-  const inc = tx
-      .filter((x) => x.type === "in")
-      .reduce((a, x) => a + x.value, 0),
-    out = tx.filter((x) => x.type === "out").reduce((a, x) => a + x.value, 0);
-  function csv() {
-    const body = [
-      "Nome,Categoria,Data,Tipo,Valor",
-      ...tx.map(
-        (x) => `"${x.name}","${x.cat}","${x.date}",${x.type},${x.value}`,
-      ),
-    ].join("\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([body], { type: "text/csv" }));
-    a.download = "finance-hub.csv";
-    a.click();
-    URL.revokeObjectURL(a.href);
-  }
-  return (
-    <div className="page-panel">
-      <div className="page-head">
-        <div>
-          <h2>Relatórios</h2>
-          <p>Resumo baseado nas movimentações reais.</p>
-        </div>
-        <button className="primary" onClick={csv} disabled={!tx.length}>
-          <Download />
-          Exportar CSV
-        </button>
-      </div>
-      <div className="report-grid">
-        <div>
-          <span>Receitas</span>
-          <strong className="pos">{money(inc)}</strong>
-        </div>
-        <div>
-          <span>Despesas</span>
-          <strong className="neg">{money(out)}</strong>
-        </div>
-        <div>
-          <span>Resultado</span>
-          <strong>{money(inc - out)}</strong>
-        </div>
-        <div>
-          <span>Lançamentos</span>
-          <strong>{tx.length}</strong>
-        </div>
-      </div>
-      <Transactions rows={tx} open={null} />
-    </div>
-  );
-}
 function FinancialIntelligence({owner,tx,notify,refresh,ask}){
   const[tab,setTab]=useState("visao"),[goals,setGoals]=useState([]),[goalOpen,setGoalOpen]=useState(false),[editingGoal,setEditingGoal]=useState(null),[simulation,setSimulation]=useState(null);
   async function load(){const{data}=await supabase.from("financial_goals").select("*").eq("owner_id",owner.id).neq("status","cancelled").order("target_date");setGoals(data||[])}
