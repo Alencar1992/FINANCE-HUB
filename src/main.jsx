@@ -4,6 +4,7 @@ import {
   Home,
   ArrowLeftRight,
   CreditCard,
+  Bike,
   UserRound,
   ArrowDownLeft,
   CalendarDays,
@@ -68,6 +69,7 @@ import { DebtPeopleProvider, DebtPersonField, useDebtPeople } from "./features/d
 import "./features/debts/debt-people.css";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AuthGate } from "./features/auth/AuthGate";
+import { DeliveryDiary } from "./features/deliveries/DeliveryDiary";
 import { APP_URL, authErrorPt } from "./features/auth/auth-utils";
 import {
   acknowledgeSalaryNotifications,
@@ -119,6 +121,7 @@ const nav = [
   ["Eu devo", ArrowDownLeft],
   ["Calendário", CalendarDays],
   ["Relatórios", ChartNoAxesCombined],
+  ["Entregas", Bike],
   ["Inteligência", BrainCircuit],
   ["Investimentos", PiggyBank],
   ["Configurações", Settings],
@@ -238,7 +241,7 @@ function FinanceApp({ owner }) {
   useEffect(() => {loadTransactions();const refresh=()=>loadTransactions();addEventListener("finance-data-changed",refresh);return()=>removeEventListener("finance-data-changed",refresh)}, [owner.id]);
   async function loadCustomModules(){const{data}=await fetchActiveCustomModules(owner.id);setCustomModules(data||[])}
   useEffect(()=>{loadCustomModules()},[owner.id]);
-  const visibleNav=[...nav.slice(0,7),...(profile.expense_plan_enabled!==false?[["Eliminar despesas",Target]]:[]),...(profile.streaming_enabled?[["Streamings",Play]]:[]),...customModules.map(m=>[`module:${m.id}`,Sparkles,m.name]),...nav.slice(7)];
+  const visibleNav=[...nav.slice(0,8),...(profile.expense_plan_enabled!==false?[["Eliminar despesas",Target]]:[]),...(profile.streaming_enabled?[["Streamings",Play]]:[]),...customModules.map(m=>[`module:${m.id}`,Sparkles,m.name]),...nav.slice(8)];
   async function addTx(e) {
     e.preventDefault();
     const f = new FormData(e.currentTarget),
@@ -427,6 +430,8 @@ function FinanceApp({ owner }) {
             <CalendarModule owner={owner} tx={tx} />
           ) : page === "Relatórios" ? (
             <ReportsModule tx={tx} />
+          ) : page === "Entregas" ? (
+            <DeliveryDiary key={owner.id} ownerId={owner.id} notify={notify} />
           ) : page === "Eliminar despesas" ? (
             <ExpenseElimination owner={owner} notify={notify} ask={ask}/>
           ) : page === "Inteligência" ? (

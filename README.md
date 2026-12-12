@@ -31,3 +31,11 @@ O plano de publicação e reversão está em [`docs/security/issue-28-password-l
 Em **Eliminar despesas → Gerenciar pessoas**, cadastre nomes individualmente ou em lote e defina o responsável padrão da conta. Em uma lista vazia, o primeiro nome vira padrão. Essa lista é privada. Arquivar remove o nome das novas despesas, mas mantém as dívidas vinculadas. Em **Eu devo**, o credor e o responsável são campos separados. Compras e dívidas antigas sem vínculo podem receber um responsável pela edição em Movimentações.
 
 **Coletar dívidas** consulta cartões e dívidas diretas em aberto para a pessoa escolhida, sem criar registros nem alterar caixa ou baixas. Gastos manuais são registros do plano e ficam com total separado. A migração da issue #32 é aditiva e deve entrar antes do frontend. Se for preciso reverter o frontend, mantenha o schema e os dados novos até decidir como tratar os vínculos; nomes iniciais são cadastrados por conta, não pela migração pública.
+
+## Diário de entregas
+
+Em **Entregas** no menu lateral (celular: **Mais → Entregas**), cadastre as plataformas e registre um dia por data. Informe a quilometragem total uma vez e os ganhos brutos separadamente por plataforma. O rendimento em km/L e o preço em R$/L são opcionais e ficam vinculados ao dia; alterações em um registro não mudam outros dias. Arquivar um app impede seu uso em novos dias sem remover os ganhos anteriores.
+
+O resumo usa a semana de segunda a domingo ou o mês civil da data selecionada. Os custos são estimados por dia e arredondados em centavos antes da soma. Se algum dia não tiver rendimento, o total estimado de litros não é exibido; se faltar preço ou rendimento, o custo total e o líquido ficam indisponíveis. Nada do diário gera movimentações no caixa.
+
+A migração aditiva da [issue #33](https://github.com/Alencar1992/FINANCE-HUB/issues/33) deve ser aplicada antes da publicação do frontend. Apenas contas autenticadas e identificadas podem consultar suas próprias entregas via RLS. O salvamento de um dia com seus ganhos ocorre em transação, com auditoria e controle de edição concorrente. Preserve a migração e os registros caso seja preciso reverter o frontend; o schema interno não deve ser exposto na Data API. Verifique as regras de cálculo e de acesso com `npm run quality`.
