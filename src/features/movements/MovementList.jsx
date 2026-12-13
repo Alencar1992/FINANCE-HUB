@@ -22,11 +22,13 @@ export function MovementList({
   rows,
   open,
   onEdit,
+  debtFilters = false,
   title = "Movimentações",
   description = "Acompanhe todas as entradas e saídas.",
 }) {
   const [filter, setFilter] = useState("all");
-  const shown = rows.filter((row) => filter === "all" || row.type === filter);
+  const shown = rows.filter(row => filter === "all" || (debtFilters ? (row.obligationDirection ?? row.type) : row.type) === filter);
+  const filters = [["all", "Todas"], ["in", "Receitas"], ["out", "Despesas"], ...(debtFilters ? [["receivable", "Me devem"], ["payable", "Eu devo"]] : [])];
 
   return (
     <div className="page-panel">
@@ -38,29 +40,12 @@ export function MovementList({
         {open ? (
           <button className="primary" onClick={open}>
             <Plus />
-            Adicionar
+            Novo lançamento
           </button>
         ) : null}
       </div>
       <div className="filters">
-        <button
-          className={filter === "all" ? "selected" : ""}
-          onClick={() => setFilter("all")}
-        >
-          Todas
-        </button>
-        <button
-          className={filter === "in" ? "selected" : ""}
-          onClick={() => setFilter("in")}
-        >
-          Receitas
-        </button>
-        <button
-          className={filter === "out" ? "selected" : ""}
-          onClick={() => setFilter("out")}
-        >
-          Despesas
-        </button>
+        {filters.map(([value, label]) => <button key={value} aria-pressed={filter === value} className={filter === value ? "selected" : ""} onClick={() => setFilter(value)}>{label}</button>)}
       </div>
       <div className="table">
         {shown.map((row) => (
@@ -71,6 +56,7 @@ export function MovementList({
             <div>
               <strong>{row.name}</strong>
               <span>{row.cat}</span>
+              {debtFilters && row.sourceLabel && row.sourceLabel !== row.cat && <span>{row.sourceLabel}</span>}
             </div>
             <span>{row.date}</span>
             <span>{row.status}</span>

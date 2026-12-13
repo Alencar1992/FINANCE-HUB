@@ -2,12 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { Pencil, Plus, Search, Target, Trash2 } from "lucide-react";
 import { supabase } from "./lib/supabase";
 import { money, parseBRNumber, roundMoney } from "./lib/finance";
+import { MoneyInput } from "./components/MoneyInput";
 import { ManageDebtPeople, useDebtPeople } from "./features/debts/DebtPeople";
 import { collectDebts, fetchExpensePlanHolder, setExpensePlanHolder } from "./features/debts/debt-service";
 
 const labelDate = value => value ? new Date(`${value.slice(0, 10)}T12:00:00`).toLocaleDateString("pt-BR") : "Sem vencimento";
 const rowBalance = row => roundMoney((row.total_installments - row.current_installment + 1) * Number(row.installment_amount));
-const moneyInputPattern = /^(?:\d+(?:[,.]\d{1,2})?|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?)$/;
 
 export default function ExpenseElimination({ owner, notify, ask }) {
   const [config, setConfig] = useState({ status: "loading", id: null });
@@ -74,8 +74,7 @@ function ExpensePlan({ owner, holder, notify, ask }) {
     event.preventDefault();
     if (saving) return;
     const form = new FormData(event.currentTarget);
-    const amountText = String(form.get("amount") ?? "").trim();
-    const amount = moneyInputPattern.test(amountText) ? parseBRNumber(amountText.includes(",") || !/^\d{1,3}(?:\.\d{3})+$/.test(amountText) ? amountText : amountText.replaceAll(".", "")) : NaN;
+    const amount = parseBRNumber(form.get("amount"));
     const current = Number(form.get("current"));
     const count = Number(form.get("count"));
     const name = String(form.get("description")).trim();
@@ -135,7 +134,7 @@ function ExpensePlan({ owner, holder, notify, ask }) {
         <label>Descrição<input name="description" defaultValue={edit.name} maxLength={160} required /></label>
         <label>Credor ou cartão<input name="creditor" defaultValue={edit.creditor} maxLength={120} /></label>
         <label>Data do gasto<input name="date" type="date" defaultValue={edit.expense_date || new Date(edit.created_at || Date.now()).toLocaleDateString("sv-SE", { timeZone: "America/Sao_Paulo" })} required /></label>
-        <label>Valor da parcela (R$)<input name="amount" inputMode="decimal" defaultValue={edit.installment_amount ? String(edit.installment_amount).replace(".", ",") : ""} required /></label>
+        <label>Valor da parcela (R$)<MoneyInput name="amount" defaultValue={edit.installment_amount} required /></label>
         <label>Parcela atual<input name="current" type="number" min="1" max="120" defaultValue={edit.current_installment || 1} required /></label>
         <label>Quantidade de parcelas<input name="count" type="number" min="1" max="120" defaultValue={edit.total_installments || 1} required /></label>
         <div className="form-actions"><button type="button" disabled={saving} onClick={() => setEdit(null)}>Cancelar</button><button className="primary" disabled={saving}>{saving ? "Salvando…" : "Salvar gasto"}</button></div>

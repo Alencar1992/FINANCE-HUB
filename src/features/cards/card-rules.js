@@ -6,15 +6,6 @@ export function cardPurchaseModes(card) {
   return [card.card_type === "debit" ? "debit" : "credit"];
 }
 
-export function maskCardLimit(value) {
-  if (!/^\s*(?:R\$\s*)?[\d.,\s]*$/i.test(value)) return null;
-  const digits = value.replace(/\D/g, "").replace(/^0+(?=\d)/, "");
-  if (!digits) return "";
-  if (digits.length > 14) return null;
-  const padded = digits.padStart(3, "0");
-  return `${padded.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, ".")},${padded.slice(-2)}`;
-}
-
 export function nextCardDue(card, now = new Date()) {
   if (card?.due_day == null) return "";
   const dueDay = Number(card.due_day);

@@ -17,3 +17,7 @@
 .debt-people-manager li > span { flex: 1 0 10rem; overflow-wrap: anywhere; }
 .debt-person-field { min-width: 0; }
 @media (max-width: 600px) { .debt-collect-form > * { width: 100%; } }
+.debt-line-actions { display: flex; flex-wrap: wrap; gap: .4rem; justify-content: flex-end; }
+@media (max-width: 760px) {
+  .debt-line-actions { grid-column: 1 / -1; }
+}

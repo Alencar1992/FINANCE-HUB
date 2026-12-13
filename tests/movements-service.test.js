@@ -12,22 +12,44 @@ vi.mock("../src/lib/supabase", () => ({ supabase: supabaseMock }));
 import {
   fetchLinkedMovements,
   fetchMovementSource,
+  insertManualMovement,
+  settleManualObligation,
   removeFinancialMovement,
   updateFinancialMovement,
 } from "../src/features/movements/movements-service";
 
 function queryResult(result = { data: [], error: null }) {
   const query = {};
-  for (const method of ["select", "eq", "neq"]) {
+  for (const method of ["select", "eq", "neq", "upsert", "update", "in"]) {
     query[method] = vi.fn(() => query);
   }
   query.single = vi.fn(() => Promise.resolve(result));
+  query.maybeSingle = query.single;
   query.then = (resolve, reject) => Promise.resolve(result).then(resolve, reject);
   return query;
 }
 
 describe("serviço de movimentações", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => vi.resetAllMocks());
+
+  it("reenvia pelo mesmo ID sem sobrescrever lançamento existente", async () => {
+    const inserted = queryResult({ data: null, error: null });
+    const existing = queryResult({ data: { id: "attempt", total_amount: 10, direction: "payable" }, error: null });
+    supabaseMock.from.mockReturnValueOnce(inserted).mockReturnValueOnce(existing);
+    await expect(insertManualMovement("obligation", "owner", "attempt", { total_amount: 10, direction: "payable" })).resolves.toMatchObject({ error: null });
+    expect(inserted.upsert).toHaveBeenCalledWith(expect.objectContaining({ id: "attempt", owner_id: "owner" }), { onConflict: "id", ignoreDuplicates: true });
+    expect(existing.eq).toHaveBeenCalledWith("owner_id", "owner");
+  });
+
+  it("quita exatamente o saldo final e usa o contador anterior para não dar duas baixas", async () => {
+    const request = queryResult({ data: { id: "debt" }, error: null });
+    supabaseMock.from.mockReturnValueOnce(request);
+    await settleManualObligation("owner", { id: "debt", status: "open", paid_installments: 2, installments: 3, remaining_amount: 33.34, installment_amount: 33.33, updated_at: "2026-12-12" });
+    expect(request.update).toHaveBeenCalledWith(expect.objectContaining({ paid_installments: 3, remaining_amount: 0, status: "paid" }));
+    expect(request.eq).toHaveBeenCalledWith("paid_installments", 2);
+    expect(request.eq).toHaveBeenCalledWith("updated_at", "2026-12-12");
+    expect(request.eq).toHaveBeenCalledWith("owner_id", "owner");
+  });
 
   it("recusa operações sem proprietário autenticado", () => {
     expect(() => fetchLinkedMovements()).toThrow("owner_id é obrigatório");

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { Pencil, Plus, X } from "lucide-react";
-import { money } from "../../lib/finance";
-import { deliveryPeriod, localDeliveryDate, summarizeDeliveries, validDeliveryDate, validateDelivery } from "./delivery-diary";
+import { formatBRLInput, money } from "../../lib/finance";
+import { MoneyInput } from "../../components/MoneyInput";
+import { deliveryPeriod, localDeliveryDate, previewDelivery, summarizeDeliveries, validDeliveryDate, validateDelivery } from "./delivery-diary";
 import { fetchDeliveryDays, fetchDeliveryPlatforms, saveDeliveryDay, saveDeliveryPlatform } from "./delivery-service";
 import "./delivery-diary.css";
 
@@ -30,10 +31,17 @@ function DeliverySummary({ days }) {
 function DeliveryEditor({ day, anchor, platforms, saving, onCancel, onSave, error }) {
   const title = day ? "Editar dia de trabalho" : "Novo dia de trabalho";
   const [items, setItems] = useState(() => (day?.delivery_earnings?.map((item, key) => ({
-    key, platform_id: item.platform_id, gross: String(item.gross_amount),
+    key, platform_id: item.platform_id, gross: formatBRLInput(item.gross_amount),
   })) ?? [{ key: 0, platform_id: "", gross: "" }]));
   const [nextKey, setNextKey] = useState(items.length);
   const [validation, setValidation] = useState("");
+  const [distance, setDistance] = useState(String(day?.distance_km ?? "").replace(".", ","));
+  const [efficiency, setEfficiency] = useState(day ? String(day.efficiency_km_l ?? "").replace(".", ",") : "27,9");
+  const [price, setPrice] = useState(day ? formatBRLInput(day.fuel_price) : "5,89");
+  const [priceEdited, setPriceEdited] = useState(false);
+  const effectivePrice = day && !priceEdited ? day.fuel_price : price;
+  const preview = previewDelivery({ distance, efficiency, price: effectivePrice, earnings: items });
+  const preciseHistoricalPrice = day && !priceEdited && effectivePrice != null && Math.abs(Number(effectivePrice) * 100 - Math.round(Number(effectivePrice) * 100)) > 1e-8;
   const previousIds = new Set(day?.delivery_earnings.map((item) => item.platform_id));
   const available = platforms.filter((platform) => platform.active || previousIds.has(platform.id));
   const changeItem = (key, patch) => setItems((rows) => rows.map((row) => row.key === key ? { ...row, ...patch } : row));
@@ -44,8 +52,8 @@ function DeliveryEditor({ day, anchor, platforms, saving, onCancel, onSave, erro
     let value;
     try {
       value = validateDelivery({
-        date: fields.get("date"), distance: fields.get("distance"), efficiency: fields.get("efficiency"),
-        price: fields.get("price"), earnings: items,
+        date: fields.get("date"), distance, efficiency,
+        price: effectivePrice, earnings: items,
       });
       setValidation("");
     } catch (issue) {
@@ -60,9 +68,10 @@ function DeliveryEditor({ day, anchor, platforms, saving, onCancel, onSave, erro
     <p>Informe a distância do dia apenas uma vez, mesmo trabalhando em vários apps.</p>
     <fieldset className="delivery-fields" disabled={saving}>
       <label>Data de trabalho<input name="date" type="date" required defaultValue={day?.work_date ?? anchor} /></label>
-      <label>Quilometragem do dia (km)<input name="distance" inputMode="decimal" required defaultValue={day?.distance_km ?? ""} /></label>
-      <label>Rendimento (km/L), opcional<input name="efficiency" inputMode="decimal" defaultValue={day?.efficiency_km_l ?? ""} /></label>
-      <label>Preço por litro (R$), opcional<input name="price" inputMode="decimal" defaultValue={day?.fuel_price ?? ""} /></label>
+      <label>Quilometragem do dia (km)<input name="distance" inputMode="decimal" required value={distance} onChange={event => setDistance(event.target.value)} /></label>
+      <label>Rendimento (km/L), opcional<input name="efficiency" inputMode="decimal" value={efficiency} onChange={event => setEfficiency(event.target.value)} /></label>
+      <label>Preço por litro (R$), opcional<MoneyInput name="price" value={price} onValueChange={value => { setPrice(value); setPriceEdited(true); }} /></label>
+      {preciseHistoricalPrice && <p>Preço original usado no cálculo: R$ {Number(effectivePrice).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}/L.</p>}
     </fieldset>
     <fieldset className="delivery-editor-earnings" disabled={saving}>
       <legend>Ganhos por plataforma</legend>
@@ -77,7 +86,7 @@ function DeliveryEditor({ day, anchor, platforms, saving, onCancel, onSave, erro
           </select>
         </label>
         <label>Ganho bruto {index + 1} (R$)
-          <input value={item.gross} onChange={(event) => changeItem(item.key, { gross: event.target.value })} inputMode="decimal" required />
+          <MoneyInput value={item.gross} onValueChange={value => changeItem(item.key, { gross: value })} required />
         </label>
         <button type="button" className="delivery-secondary delivery-icon-button" aria-label={`Remover ganho ${index + 1}`}
           disabled={items.length === 1} onClick={() => setItems((rows) => rows.filter((row) => row.key !== item.key))}>
@@ -89,6 +98,16 @@ function DeliveryEditor({ day, anchor, platforms, saving, onCancel, onSave, erro
         <Plus aria-hidden="true" />Adicionar outro app
       </button>
     </fieldset>
+    <section aria-label="Estimativa do dia" className="delivery-panel">
+      <h4>Estimativa do dia</h4>
+      <dl className="delivery-metrics" aria-live="polite">
+        <div><dt>Bruto total</dt><dd>{currency(preview.gross)}</dd></div>
+        <div><dt>Litros estimados</dt><dd>{movement(preview.liters, "L")}</dd></div>
+        <div><dt>Combustível estimado</dt><dd>{currency(preview.fuel)}</dd></div>
+        <div><dt>Líquido após combustível</dt><dd>{currency(preview.net)}</dd></div>
+      </dl>
+      {preview.net === null && <p>Preencha os dados válidos do dia para calcular o ganho líquido.</p>}
+    </section>
     {(validation || error) && <p role="alert" className="delivery-error">{validation || error}</p>}
     <div className="delivery-actions">
       <button className="delivery-secondary" type="button" disabled={saving} onClick={onCancel}>Cancelar</button>

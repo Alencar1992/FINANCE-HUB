@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { X } from "lucide-react";
-import { money, parseBRNumber } from "../../lib/finance";
+import { formatBRLInput, money, parseBRNumber } from "../../lib/finance";
+import { MoneyInput } from "../../components/MoneyInput";
 import { DebtPersonField } from "../debts/DebtPeople";
 import { MovementList } from "./MovementList";
 import {
@@ -16,12 +17,13 @@ import {
 } from "./movement-utils";
 
 function Modal({ title, close, children }) {
+  const titleId = useId();
   return (
     <div className="modal-bg" onMouseDown={close}>
-      <div className="modal" onMouseDown={(event) => event.stopPropagation()}>
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId} onMouseDown={(event) => event.stopPropagation()}>
         <div className="modal-head">
           <div>
-            <h2>{title}</h2>
+            <h2 id={titleId}>{title}</h2>
             <p>Preencha os dados abaixo.</p>
           </div>
           <button onClick={close} aria-label="Fechar editor">
@@ -34,7 +36,7 @@ function Modal({ title, close, children }) {
   );
 }
 
-export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
+export function UnifiedMovements({ owner, baseRows, open, notify, refresh, ask, query = "", initialObligation, close }) {
   const [linked, setLinked] = useState([]);
   const [editing, setEditing] = useState(null);
   const [obligationDirection, setObligationDirection] = useState("");
@@ -43,6 +45,7 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
   const [saving, setSaving] = useState(false);
 
   const loadLinked = useCallback(async () => {
+    if (initialObligation) return;
     const [obligations, purchases, charges] = await fetchLinkedMovements(owner.id);
     if (obligations.error || purchases.error || charges.error) {
       notify("Algumas movimentações vinculadas não puderam ser carregadas.");
@@ -51,11 +54,23 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
     setLinked(
       mapLinkedMovements(obligations.data, purchases.data, charges.data),
     );
-  }, [notify, owner.id]);
+  }, [notify, owner.id, initialObligation]);
 
   useEffect(() => {
+    if (initialObligation) {
+      setEditing({ ...initialObligation, sourceType: "obligation", sourceLabel: initialObligation.direction === "receivable" ? "Me devem" : "Eu devo" });
+      setObligationDirection(initialObligation.direction);
+      setEditPhone(initialObligation.phone || "");
+      setEditValue(formatBRLInput(initialObligation.total_amount));
+      return;
+    }
+    const onChange = () => loadLinked();
     loadLinked();
-  }, [loadLinked]);
+    window.addEventListener("finance-data-changed", onChange);
+    return () => window.removeEventListener("finance-data-changed", onChange);
+  }, [loadLinked, initialObligation]);
+
+  function closeEditor() { setEditing(null); close?.(); }
 
   async function beginEdit(row) {
     const sourceType = row.sourceType || "transaction";
@@ -77,7 +92,7 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
     setObligationDirection(sourceType === "obligation" ? data.direction : "");
     setEditPhone(data.phone || "");
     setEditValue(
-      movementValue(sourceType, data).toFixed(2).replace(".", ","),
+      formatBRLInput(movementValue(sourceType, data)),
     );
   }
 
@@ -114,8 +129,8 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
         );
         return;
       }
-      setEditing(null);
-      await Promise.all([refresh(), loadLinked()]);
+      closeEditor();
+      await refresh();
       window.dispatchEvent(new Event("finance-data-changed"));
       notify("Movimentação e módulo de origem atualizados.");
     } finally {
@@ -127,6 +142,7 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
     if (saving) return;
     setSaving(true);
     try {
+      if (ask && !await ask({ kind: "confirm", tone: "danger", title: "Excluir movimento?", message: "A remoção também pode atualizar lançamentos vinculados. Confirme para continuar.", confirmLabel: "Excluir movimento" })) return;
       const { data, error } = await removeFinancialMovement(
         owner.id,
         editing.sourceType,
@@ -136,8 +152,8 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
         notify("Não foi possível remover esta movimentação com segurança.");
         return;
       }
-      setEditing(null);
-      await Promise.all([refresh(), loadLinked()]);
+      closeEditor();
+      await refresh();
       window.dispatchEvent(new Event("finance-data-changed"));
       notify(
         data?.status === "already_removed"
@@ -158,15 +174,16 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
 
   return (
     <>
-      <MovementList
-        rows={[...baseRows, ...linked]}
+      {!initialObligation && <MovementList
+        rows={[...baseRows, ...linked.filter(row => `${row.name} ${row.cat} ${row.sourceLabel}`.toLowerCase().includes(query.toLowerCase().trim()))]}
         open={open}
         onEdit={beginEdit}
-      />
+        debtFilters
+      />}
       {editing && (
         <Modal
           title="Editar movimentação"
-          close={() => !saving && setEditing(null)}
+          close={() => !saving && closeEditor()}
         >
           <form
             className="form movement-unified-editor"
@@ -249,10 +266,9 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
             <div className="fields">
               <label>
                 Valor total
-                <input
+                <MoneyInput
                   value={editValue}
-                  onChange={(event) => setEditValue(event.target.value)}
-                  inputMode="decimal"
+                  onValueChange={setEditValue}
                   required
                 />
               </label>
@@ -392,7 +408,7 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
               <button
                 type="button"
                 disabled={saving}
-                onClick={() => setEditing(null)}
+                onClick={closeEditor}
               >
                 Cancelar
               </button>

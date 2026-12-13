@@ -7,18 +7,27 @@ export function formatMovementDate(value) {
     : "Sem data";
 }
 
+export const isPendingObligation = item => item.status === "open" || item.status === "overdue";
+
+export function obligationPaymentAmount(item) {
+  const remaining = Math.round(Number(item.remaining_amount) * 100);
+  const later = Math.max(0, Number(item.installments ?? 1) - Number(item.paid_installments ?? 0) - 1);
+  return (later ? Math.min(Math.round(Number(item.installment_amount) * 100), Math.max(0, remaining - later)) : remaining) / 100;
+}
+
 export function mapLinkedMovements(obligations = [], purchases = [], charges = []) {
   return [
     ...obligations.map((item) => ({
       id: `o-${item.id}`,
       sourceId: item.id,
       sourceType: "obligation",
+      obligationDirection: item.direction,
       sourceLabel: item.direction === "receivable" ? "Me devem" : "Eu devo",
       name: `${item.counterparty_name} · ${item.description}`,
       cat:
         item.category ||
         (item.direction === "receivable" ? "Me devem" : "Eu devo"),
-      value: Number(item.installment_amount || item.remaining_amount),
+      value: isPendingObligation(item) && item.remaining_amount != null ? obligationPaymentAmount(item) : Number(item.installment_amount || item.total_amount || item.remaining_amount),
       date: formatMovementDate(item.next_due_date),
       type: item.direction === "receivable" ? "in" : "out",
       status:
