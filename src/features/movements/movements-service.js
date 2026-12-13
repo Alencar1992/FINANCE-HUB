@@ -1,6 +1,7 @@
 import { supabase } from "../../lib/supabase";
 import { roundMoney } from "../../lib/finance";
 import { isPendingObligation, obligationPaymentAmount } from "./movement-utils";
+import { localObligationDate, shiftObligationMonth } from "./obligation-schedule";
 
 const sourceConfig = {
   transaction: { table: "transactions", select: "*" },
@@ -10,6 +11,12 @@ const sourceConfig = {
     table: "subscription_charges",
     select: "*,subscriptions(name)",
   },
+};
+
+const manualFields = {
+  obligation: ["direction", "responsible_id", "counterparty_name", "description", "total_amount", "installments",
+    "installment_amount", "paid_installments", "remaining_amount", "due_day_anchor", "next_due_date", "status", "category", "notes", "phone"],
+  transaction: ["transaction_type", "name", "total_amount", "installment_count", "transaction_date", "category", "notes", "is_recurring", "recurrence_day"],
 };
 
 function requireOwnerId(ownerId) {
@@ -31,7 +38,7 @@ export async function insertManualMovement(sourceType, ownerId, id, row) {
   if (result.error || result.data) return result;
   const prior = await supabase.from(table).select("*").eq("owner_id", ownerId).eq("id", id).maybeSingle();
   if (prior.error) return prior;
-  const keys = sourceType === "obligation" ? ["direction", "responsible_id", "counterparty_name", "description", "total_amount", "installments", "next_due_date", "category", "notes", "phone"] : ["transaction_type", "name", "total_amount", "installment_count", "transaction_date", "category", "notes", "is_recurring", "recurrence_day"];
+  const keys = manualFields[sourceType];
   const match = prior.data && keys.every(key => String(prior.data[key] ?? "") === String(row[key] ?? ""));
   return match ? { data: { id }, error: null } : { data: null, error: { code: "ATTEMPT_CONFLICT" } };
 }
@@ -46,15 +53,14 @@ export function settleManualObligation(ownerId, debt) {
   const remaining = Number(debt.remaining_amount);
   const amount = obligationPaymentAmount(debt);
   const due = debt.next_due_date;
-  let nextDate = due;
-  if (!final && due) {
-    const [year, month, day] = due.split("-").map(Number);
-    const next = new Date(Date.UTC(year, month, Math.min(day, new Date(Date.UTC(year, month + 1, 0)).getUTCDate())));
-    nextDate = next.toISOString().slice(0, 10);
-  }
+  const retroactive = debt.due_day_anchor != null;
+  const nextDate = !final && due ? shiftObligationMonth(due, 1, debt.due_day_anchor) : due;
+  const status = final ? "paid" : retroactive && nextDate && nextDate < localObligationDate() ? "overdue" : "open";
   return supabase.from("obligations").update({ paid_installments: paid + 1,
-    remaining_amount: final ? 0 : roundMoney(remaining - amount), status: final ? "paid" : "open",
-    next_due_date: nextDate, updated_at: new Date().toISOString() })
+    remaining_amount: final ? 0 : roundMoney(remaining - amount), status,
+    // O banco avança o vencimento retroativo a partir da parcela que acabou de ser paga.
+    ...(!retroactive && { next_due_date: nextDate }),
+    updated_at: new Date().toISOString() })
     .eq("owner_id", ownerId).eq("id", debt.id).eq("paid_installments", paid).eq("updated_at", debt.updated_at)
     .in("status", ["open", "overdue"]).select("id").maybeSingle();
 }

@@ -38,6 +38,8 @@ O saldo das dívidas abertas aparece em **A receber/A pagar**, associando-o ao p
 
 Use **Movimentações → Novo lançamento** para cadastrar uma entrada, uma saída, **Eu devo** ou **Me devem**. As duas telas de dívida continuam disponíveis para consultar, editar, excluir com confirmação e dar baixa. **Me devem** também mantém a cobrança por WhatsApp e imagem. Registrar uma baixa não transfere dinheiro. A dívida não gera uma segunda movimentação de caixa.
 
+Ao marcar **Dívida retroativa** em um lançamento parcelado, informe o primeiro vencimento e confirme se as parcelas até o mês anterior estão pagas ou informe a quantidade exata. O mês atual não é baixado automaticamente. O cadastro mostra o saldo, o próximo vencimento e a quantidade pendente; a dívida continua ativa até quitar todas as parcelas. O dia de vencimento volta ao original após meses mais curtos. Pagamentos declarados sem data aparecem em **Relatórios → Sem data de baixa**, sem alterar o caixa. Para ativar esse fluxo em uma implantação, aplique primeiro a migration `20261213112220_retroactive_obligation_schedule.sql` no Supabase.
+
 Nos campos monetários, digite só os números: `130001` vira `1.300,01`. Também é possível colar um valor brasileiro formatado. Datas, percentuais, quantidades e distâncias não usam a máscara monetária.
 
 ## Cartões

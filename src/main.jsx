@@ -90,6 +90,7 @@ import { UnifiedMovements } from "./features/movements/UnifiedMovements";
 import { NewMovementForm } from "./features/movements/NewMovementForm";
 import { insertManualMovement, settleManualObligation } from "./features/movements/movements-service";
 import { isPendingObligation, obligationPaymentAmount } from "./features/movements/movement-utils";
+import { getRetroactiveObligation, obligationInstallmentAmount } from "./features/movements/obligation-schedule";
 import { ReportsModule } from "./features/reports/ReportsModule";
 import { downloadBlob as exportDownload } from "./lib/download";
 import {
@@ -276,13 +277,19 @@ function FinanceApp({ owner }) {
       const counterparty = typeKey === "receivable" ? responsible?.name : String(f.get("counterparty") || "").trim();
       if (!responsible || !counterparty) { notify("Informe o responsável e confira o nome do credor ou devedor."); return false; }
       const phone = String(f.get("phone") || "").replace(/\D/g, "") || null;
-      const totalCents = Math.round(total * 100);
-      const debtInstallment = count === 1 ? total : Math.min(Math.round(monthly * 100), Math.floor((totalCents - 1) / (count - 1))) / 100;
+      const retroactive = f.get("retroactive") === "on";
+      const schedule = retroactive ? getRetroactiveObligation({
+        total, installments: count, firstDueDate: date,
+        paymentHistory: f.get("payment_history"), paidInstallments: f.get("paid_installments"),
+      }) : {
+        total_amount: total, remaining_amount: total, installment_amount: obligationInstallmentAmount(total, count),
+        paid_installments: 0, next_due_date: date, status: "open",
+      };
+      if (!schedule) { notify("Confira o primeiro vencimento e informe quais parcelas estão pagas."); return false; }
       const { error } = await insertManualMovement("obligation", owner.id, id, {
         direction: typeKey, counterparty_name: counterparty, responsible_id: responsible.id, phone,
         description: name, category: String(f.get("cat") || "").trim() || (typeKey === "receivable" ? "Me devem" : "Eu devo"),
-        total_amount: total, remaining_amount: total, installments: count, is_installment: count > 1,
-        installment_amount: debtInstallment, paid_installments: 0, next_due_date: date, status: "open", notes,
+        ...schedule, installments: count, is_installment: count > 1, notes,
       });
       if (error) { notify("Não foi possível confirmar o cadastro da dívida. Tente novamente neste formulário."); return; }
       let contactError;

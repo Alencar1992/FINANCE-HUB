@@ -169,6 +169,9 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh, ask, 
   const isTransaction = editing?.sourceType === "transaction";
   const isDebitCard = isTransaction && Boolean(editing.debit_card_id);
   const isObligation = editing?.sourceType === "obligation";
+  const isRetroactive = isObligation && editing.due_day_anchor != null;
+  const hasRetroactivePayments = isRetroactive && editing.paid_installments > 0;
+  const isSettledRetroactive = isRetroactive && editing.paid_installments === editing.installments;
   const isCard = editing?.sourceType === "card_purchase";
   const isStreaming = editing?.sourceType === "subscription_charge";
 
@@ -269,24 +272,26 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh, ask, 
                 <MoneyInput
                   value={editValue}
                   onValueChange={setEditValue}
+                  readOnly={hasRetroactivePayments}
                   required
                 />
               </label>
               <label>
-                {isStreaming ? "Vencimento" : "Data / primeiro vencimento"}
+                {isObligation ? "Próximo vencimento" : isStreaming ? "Vencimento" : "Data / primeiro vencimento"}
                 <input
                   name="date"
                   type="date"
+                  readOnly={isSettledRetroactive}
                   defaultValue={
                     isTransaction
                       ? editing.transaction_date
                       : isObligation
-                        ? editing.next_due_date
+                        ? editing.next_due_date ?? ""
                         : isCard
                           ? editing.first_due_date
                           : editing.due_date
                   }
-                  required
+                  required={!isSettledRetroactive}
                 />
               </label>
             </div>
@@ -296,8 +301,9 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh, ask, 
                 <input
                   name="installments"
                   type="number"
-                  min="1"
+                  min={isRetroactive ? 2 : 1}
                   max="120"
+                  readOnly={hasRetroactivePayments}
                   defaultValue={
                     isTransaction
                       ? editing.installment_count
@@ -306,7 +312,7 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh, ask, 
                         : editing.installment_count
                   }
                 />
-                <small>O valor mensal será recalculado automaticamente.</small>
+                <small>{hasRetroactivePayments ? "O valor total e a quantidade de parcelas ficam protegidos após registrar pagamentos." : "O valor mensal será recalculado automaticamente."}</small>
               </label>
             )}
             {isTransaction && !isDebitCard && (
@@ -344,9 +350,9 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh, ask, 
                   </>
                 ) : isObligation ? (
                   <>
-                    <option value="open">Em aberto</option>
-                    <option value="paid">Quitado</option>
-                    <option value="overdue">Vencido</option>
+                    {!isSettledRetroactive && <option value="open">Em aberto</option>}
+                    {(!isRetroactive || isSettledRetroactive) && <option value="paid">Quitado</option>}
+                    {!isSettledRetroactive && <option value="overdue">Vencido</option>}
                     <option value="cancelled">Cancelado</option>
                   </>
                 ) : isCard ? (

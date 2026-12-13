@@ -87,3 +87,38 @@ it.each([
   await waitFor(() => expect(screen.queryByRole("form", { name: "Novo lançamento" })).not.toBeInTheDocument());
   expect(database.writes).toEqual([{ table, row: expect.objectContaining({ owner_id: "owner-1", total_amount: 1300.01, ...fields }) }]);
 });
+
+it.each(["payable", "receivable"])("registra retroativo em %s sem dar baixa no mês atual ou criar caixa", async (type) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 11, 13, 12));
+  try {
+    render(mounted.element);
+    fireEvent.click(within(screen.getByRole("complementary")).getByRole("button", { name: "Movimentações" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Novo lançamento" }).at(-1));
+    const form = within(screen.getByRole("form", { name: "Novo lançamento" }));
+    fireEvent.change(form.getByLabelText("Tipo de lançamento"), { target: { value: type } });
+    if (type === "payable") fireEvent.change(form.getByLabelText("Nome do credor"), { target: { value: "Loja" } });
+    fireEvent.change(form.getByLabelText("Descrição"), { target: { value: "iPhone" } });
+    fireEvent.change(form.getByLabelText("Valor total"), { target: { value: "280001" } });
+    fireEvent.click(form.getByLabelText("Parcelar este valor"));
+    fireEvent.change(form.getByLabelText("Quantidade de parcelas"), { target: { value: "14" } });
+    fireEvent.change(form.getByLabelText("Primeiro vencimento"), { target: { value: "2026-06-10" } });
+    fireEvent.click(form.getByLabelText("Dívida retroativa"));
+    const save = form.getByRole("button", { name: "Salvar lançamento" });
+    expect(save).toBeDisabled();
+    expect(database.writes).toEqual([]);
+    fireEvent.click(form.getByRole("radio", { name: "Sim, até o mês anterior" }));
+    expect(form.getByText("6 pagas · 8 pendentes")).toBeInTheDocument();
+    expect(form.getByText(/10\/12\/2026.*vencida/i)).toBeInTheDocument();
+    await waitFor(() => expect(form.getByLabelText("Responsável pela dívida")).toHaveValue("holder"));
+    fireEvent.click(save);
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByRole("form", { name: "Novo lançamento" })).not.toBeInTheDocument());
+    expect(database.writes).toEqual([{ table: "obligations", row: expect.objectContaining({
+      owner_id: "owner-1", direction: type, total_amount: 2800.01, paid_installments: 6,
+      remaining_amount: 1600.01, due_day_anchor: 10, next_due_date: "2026-12-10", status: "overdue",
+    }) }]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

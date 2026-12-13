@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { buildReportRows, filterReportRows, summarizeReport, reportCsv } from "../src/features/reports/report-rules";
+import { getRetroactiveObligation } from "../src/features/movements/obligation-schedule";
 
 const data = {
   transactions: [
@@ -63,4 +64,16 @@ it("não transforma valores ausentes em zero nem aceita datas inválidas como pr
   ] });
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({ id: "transaction:wrong", state: "undated", rawDate: null, value: 20 });
+});
+
+it("mantém o histórico do retroativo fora do realizado e inclui só o saldo aberto em A pagar", () => {
+  const debt = getRetroactiveObligation({
+    total: 2800.01, installments: 14, firstDueDate: "2026-06-10", today: "2026-12-13",
+    paymentHistory: "previous-months",
+  });
+  const rows = buildReportRows({ obligations: [{ id: "iphone", direction: "payable", installments: 14, ...debt }] });
+  expect(summarizeReport(rows)).toMatchObject({ income: 0, expense: 0, payable: 1600.01, undated: 1200 });
+  const december = filterReportRows(rows, { start: "2026-12-01", end: "2026-12-31" });
+  expect(december).toHaveLength(1);
+  expect(december[0]).toMatchObject({ state: "payable", rawDate: "2026-12-10", value: 1600.01 });
 });

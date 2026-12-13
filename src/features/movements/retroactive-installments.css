@@ -1,0 +1,28 @@
+.retroactive-installments {
+  display: grid;
+  gap: 0.5rem;
+  min-inline-size: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+}
+
+.retroactive-installments legend {
+  padding-inline: 0.3rem;
+  font-weight: 700;
+}
+
+.retroactive-installments .installment-toggle {
+  min-height: 2.5rem;
+  font-size: 0.875rem;
+}
+
+.retroactive-installments input[type="radio"] {
+  flex: 0 0 1rem;
+  accent-color: var(--violet);
+}
+
+.retroactive-installments small,
+.retroactive-installments + .installment-box span {
+  font-size: 0.8rem;
+}
