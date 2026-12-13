@@ -30,15 +30,15 @@ O plano de publicação e reversão está em [`docs/security/issue-28-password-l
 
 ## Relatórios
 
-Relatórios reaproveita a lista de Movimentações em modo de consulta. Os filtros de período, tipo, status e origem afetam a lista, os totais e a exportação CSV da mesma forma. O realizado depende de uma data de pagamento identificável. Baixas sem data confiável (inclusive compras parceladas sem histórico por parcela) não entram no resultado do período; consulte **Status → Sem data de baixa**. Débitos à vista usam a data da compra, e baixas individuais de streaming e crédito em uma parcela usam a data registrada.
+Relatórios é um controle de compromissos em aberto: **A pagar** e **A receber**. Os filtros de período, tipo e origem afetam lista, totais e CSV da mesma forma. Pagos, recebidos, cancelados e parcelas já baixadas não aparecem, mas o histórico permanece nos módulos de origem.
 
-O saldo das dívidas abertas aparece em **A receber/A pagar**, associando-o ao próximo vencimento, sem projetar parcelas futuras por mês. Relatórios não cria lançamentos, não muda o saldo do painel e não mistura o diário de Entregas com o caixa. Uma obrigação espelhada por uma função personalizada não é somada novamente quando há uma movimentação vinculada válida.
+Para obrigações e compras parceladas de cartão, o relatório usa o saldo em aberto associado ao próximo vencimento, sem projetar parcelas futuras por mês. Para movimentações manuais pendentes, usa o valor registrado da movimentação ou parcela, sem deduzir pagamentos não registrados. Nas funções personalizadas, a obrigação vinculada tem prioridade sobre o lançamento espelhado. A consulta não cria lançamentos, não muda o saldo do painel e não inclui o diário de Entregas.
 
 ## Movimentações e valores em reais
 
 Use **Movimentações → Novo lançamento** para cadastrar uma entrada, uma saída, **Eu devo** ou **Me devem**. As duas telas de dívida continuam disponíveis para consultar, editar, excluir com confirmação e dar baixa. **Me devem** também mantém a cobrança por WhatsApp e imagem. Registrar uma baixa não transfere dinheiro. A dívida não gera uma segunda movimentação de caixa.
 
-Ao marcar **Dívida retroativa** em um lançamento parcelado, informe o primeiro vencimento e confirme se as parcelas até o mês anterior estão pagas ou informe a quantidade exata. O mês atual não é baixado automaticamente. O cadastro mostra o saldo, o próximo vencimento e a quantidade pendente; a dívida continua ativa até quitar todas as parcelas. O dia de vencimento volta ao original após meses mais curtos. Pagamentos declarados sem data aparecem em **Relatórios → Sem data de baixa**, sem alterar o caixa. Antes de publicar o frontend, verifique se a migration `20261213113420_retroactive_obligation_schedule.sql` já está registrada no Supabase. Aplique-a apenas se ainda estiver pendente.
+Ao marcar **Dívida retroativa** em um lançamento parcelado, informe o primeiro vencimento e confirme se as parcelas até o mês anterior estão pagas ou informe a quantidade exata. O mês atual não é baixado automaticamente. O cadastro mostra o saldo, o próximo vencimento e a quantidade pendente; a dívida continua ativa até quitar todas as parcelas. O dia de vencimento volta ao original após meses mais curtos. Relatórios exibe somente o saldo em aberto; pagamentos declarados não entram no caixa. Antes de publicar o frontend, verifique se a migration `20261213113420_retroactive_obligation_schedule.sql` já está registrada no Supabase. Aplique-a apenas se ainda estiver pendente.
 
 Nos campos monetários, digite só os números: `130001` vira `1.300,01`. Também é possível colar um valor brasileiro formatado. Datas, percentuais, quantidades e distâncias não usam a máscara monetária.
 
