@@ -1,4 +1,5 @@
 import { supabase } from "../../lib/supabase";
+import { readPages } from "../../lib/read-pages";
 import { buildDebtCollection } from "./debt-responsibles";
 
 export const fetchPeople = ownerId => supabase.from("debt_people")
@@ -17,17 +18,6 @@ export const fetchExpensePlanHolder = ownerId => supabase.from("expense_plan_hol
   .select("holder_id").eq("owner_id", ownerId).maybeSingle();
 
 export const setExpensePlanHolder = holderId => supabase.rpc("set_expense_plan_holder", { p_holder_id: holderId });
-
-async function readPages(query) {
-  const rows = [];
-  const size = 500;
-  for (let from = 0; ; from += size) {
-    const { data, error } = await query().order("id").range(from, from + size - 1);
-    if (error) throw error;
-    rows.push(...data);
-    if (data.length < size) return rows;
-  }
-}
 
 export async function collectDebts(ownerId, person) {
   const [purchases, obligations] = await Promise.all([

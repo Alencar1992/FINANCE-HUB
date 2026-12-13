@@ -465,7 +465,7 @@ function FinanceApp({ owner }) {
           ) : page === "Cartões" ? (
             <CardsModule owner={owner} notify={notify} ask={ask} />
           ) : page === "Relatórios" ? (
-            <ReportsModule tx={tx} />
+            <ReportsModule key={owner.id} ownerId={owner.id} />
           ) : page === "Entregas" ? (
             <DeliveryDiary key={owner.id} ownerId={owner.id} notify={notify} />
           ) : page === "Eliminar despesas" ? (

@@ -23,11 +23,13 @@ export function MovementList({
   open,
   onEdit,
   debtFilters = false,
+  showFilters = true,
+  showOrigin = debtFilters,
   title = "Movimentações",
   description = "Acompanhe todas as entradas e saídas.",
 }) {
   const [filter, setFilter] = useState("all");
-  const shown = rows.filter(row => filter === "all" || (debtFilters ? (row.obligationDirection ?? row.type) : row.type) === filter);
+  const shown = !showFilters || filter === "all" ? rows : rows.filter(row => (debtFilters ? (row.obligationDirection ?? row.type) : row.type) === filter);
   const filters = [["all", "Todas"], ["in", "Receitas"], ["out", "Despesas"], ...(debtFilters ? [["receivable", "Me devem"], ["payable", "Eu devo"]] : [])];
 
   return (
@@ -44,9 +46,9 @@ export function MovementList({
           </button>
         ) : null}
       </div>
-      <div className="filters">
+      {showFilters && <div className="filters">
         {filters.map(([value, label]) => <button key={value} aria-pressed={filter === value} className={filter === value ? "selected" : ""} onClick={() => setFilter(value)}>{label}</button>)}
-      </div>
+      </div>}
       <div className="table">
         {shown.map((row) => (
           <div className="tr" key={row.id}>
@@ -56,7 +58,7 @@ export function MovementList({
             <div>
               <strong>{row.name}</strong>
               <span>{row.cat}</span>
-              {debtFilters && row.sourceLabel && row.sourceLabel !== row.cat && <span>{row.sourceLabel}</span>}
+              {showOrigin && row.sourceLabel && row.sourceLabel !== row.cat && <span>{row.sourceLabel}</span>}
             </div>
             <span>{row.date}</span>
             <span>{row.status}</span>
