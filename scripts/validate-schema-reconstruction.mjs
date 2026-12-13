@@ -38,16 +38,17 @@ const expectedFiles = [
   '20261212022154_debt_responsibles.sql',
   '20261212122008_expense_plan_holder.sql',
   '20261212124626_delivery_diary.sql',
+  '20261213015440_card_management.sql',
 ];
 const expected = {
-  migrations: 34,
+  migrations: 35,
   tables: 29,
-  columns: 302,
-  constraints: 157,
-  indexes: 75,
+  columns: 305,
+  constraints: 162,
+  indexes: 76,
   policies: 57,
-  triggers: 27,
-  functions: 21,
+  triggers: 29,
+  functions: 24,
 };
 
 const bootstrap = `
@@ -421,6 +422,9 @@ await db.exec(holderChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER
 const deliveryChecks = await readFile(new URL('../supabase/tests/issue_33_delivery_diary.sql', import.meta.url), 'utf8');
 await db.exec(deliveryChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B__', ownerB));
 
+const cardChecks = await readFile(new URL('../supabase/tests/issue_30_cards.sql', import.meta.url), 'utf8');
+await db.exec(cardChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B__', ownerB));
+
 console.table(actual);
 console.log(`OK: as ${actual.migrations} migrations reconstruíram o catálogo público esperado.`);
 console.log('OK: sessão por senha, isolamento de dados e arquivos e bloqueio de identidades anônimas validados.');
@@ -429,4 +433,5 @@ console.log('OK: edição universal sincronizada, idempotente e com rollback com
 console.log('OK: responsáveis isolados por conta, alteração de padrão e histórico protegido.');
 console.log('OK: diário de entregas isolado por conta, gravado atomicamente e separado do caixa.');
 console.log('OK: titular fixo por conta, proteção de gastos legados e isolamento do plano.');
+console.log('OK: cadastro, arquivamento, exclusão protegida e compras no débito validados.');
 await db.close();

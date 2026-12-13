@@ -62,6 +62,7 @@ import "./styles.css";
 import "./premium.css";
 import "./liquid.css";
 import "./bank-cards.css";
+import "./features/cards/card-management.css";
 import "./finance-orbit.css";
 import { supabase } from "./lib/supabase";
 import ExpenseElimination from "./ExpenseElimination";
@@ -70,6 +71,8 @@ import "./features/debts/debt-people.css";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AuthGate } from "./features/auth/AuthGate";
 import { DeliveryDiary } from "./features/deliveries/DeliveryDiary";
+import { CardForm } from "./features/cards/CardForm";
+import { CARD_TYPES, cardPurchaseModes, localCardDate, nextCardDue } from "./features/cards/card-rules";
 import { APP_URL, authErrorPt } from "./features/auth/auth-utils";
 import {
   acknowledgeSalaryNotifications,
@@ -195,7 +198,7 @@ function FinanceApp({ owner }) {
       const { data, error } = await fetchTransactions(owner.id);
       if (!error)
         setTx(
-          (data || []).map((x) => {
+          (data || []).filter(x => !x.debit_card_id || x.status !== "cancelled").map((x) => {
             const first = new Date(x.transaction_date + "T12:00:00"),
               now = new Date(),
               elapsed = Math.max(0,(now.getFullYear()-first.getFullYear())*12+now.getMonth()-first.getMonth()),
@@ -218,6 +221,7 @@ function FinanceApp({ owner }) {
               duplicateStatus:x.duplicate_review_status,
               duplicateOf:x.duplicate_of,
               source:"transaction",
+              ...(x.debit_card_id ? { sourceLabel: "Cartão de débito" } : {}),
               recurring:Boolean(x.is_recurring&&x.recurrence_active),
             };
           }),
@@ -422,7 +426,7 @@ function FinanceApp({ owner }) {
               notify={notify}
             />
           ) : page === "Cartões" ? (
-            <CardsModule owner={owner} notify={notify} />
+            <CardsModule owner={owner} notify={notify} ask={ask} />
           ) : page === "Relatórios" ? (
             <ReportsModule tx={tx} />
           ) : page === "Entregas" ? (
@@ -1539,7 +1543,6 @@ function DebtorGroup({ group, isRecv, settle, notify }) {
   );
 }
 
-function nextCardDue(card){if(!card)return"";const now=new Date(),target=new Date(now.getFullYear(),now.getMonth()+(now.getDate()>card.due_day?1:0),1),last=new Date(target.getFullYear(),target.getMonth()+1,0).getDate();target.setDate(Math.min(card.due_day,last));return `${target.getFullYear()}-${String(target.getMonth()+1).padStart(2,"0")}-${String(target.getDate()).padStart(2,"0")}`}
 function bankLogo(bank){const key=normalizeText(bank),domains=[["inter","inter.co"],["neon","neon.com.br"],["santander","santander.com.br"],["nubank","nubank.com.br"],["itau","itau.com.br"],["bradesco","bradesco.com.br"],["caixa","caixa.gov.br"],["bancodobrasil","bb.com.br"],["c6","c6bank.com.br"],["picpay","picpay.com"],["mercadopago","mercadopago.com.br"]],found=domains.find(([name])=>key.includes(name));return found?`https://www.google.com/s2/favicons?domain=${found[1]}&sz=128`:null}
 function bankCardTheme(bank){
   const key=normalizeText(bank);
@@ -1557,59 +1560,157 @@ function bankCardTheme(bank){
   return"custom";
 }
 const maskedCardNumber=id=>`••••  ••••  ••••  ${String(id||"0000").replace(/[^a-z0-9]/gi,"").slice(-4).toUpperCase().padStart(4,"0")}`;
-function CardsModule({ owner, notify }) {
+function CardsModule({ owner, notify, ask }) {
   const { people } = useDebtPeople();
   const [cards, setCards] = useState([]),
     [purchases, setPurchases] = useState([]),
-    [open, setOpen] = useState(false),
+    [debits, setDebits] = useState([]),
+    [editor, setEditor] = useState(null),
+    [busy, setBusy] = useState(false),
+    [readFailed, setReadFailed] = useState(false),
+    [showArchived, setShowArchived] = useState(false),
     [purchaseOpen, setPurchaseOpen] = useState(false),
     [purchaseTotal, setPurchaseTotal] = useState(""),
     [purchaseCount, setPurchaseCount] = useState(1),
     [purchaseCardId,setPurchaseCardId]=useState(""),
-    [selectedCard, setSelectedCard] = useState(null);
+    [purchaseMode, setPurchaseMode] = useState("credit"),
+    [selectedCardId, setSelectedCardId] = useState(null);
+  const mutation = useRef(false), debitRequest = useRef(null);
+  const activeCards = cards.filter(card => card.active);
+  const selectedCard = cards.find(card => card.id === selectedCardId);
+  const chosen = activeCards.find(card => card.id === purchaseCardId) ?? activeCards[0];
+  const purchaseModes = cardPurchaseModes(chosen);
+  const mode = purchaseModes.includes(purchaseMode) ? purchaseMode : purchaseModes[0];
+
   async function load() {
-    const [{ data }, { data: p }] = await Promise.all([
+    const results = await Promise.all([
       supabase.from("cards").select("*").eq("owner_id", owner.id).order("created_at", { ascending: false }),
-      supabase.from("card_purchases").select("*,cards(name)").eq("owner_id", owner.id).order("created_at",{ascending:false}),
+      supabase.from("card_purchases").select("*").eq("owner_id", owner.id).order("created_at", { ascending: false }),
+      supabase.from("transactions").select("id,name,amount,status,transaction_date,debit_card_id").eq("owner_id", owner.id).not("debit_card_id", "is", null).order("transaction_date", { ascending: false }),
     ]);
-    setCards(data || []);
-    setPurchases(p || []);
-    if(!purchaseCardId&&data?.length)setPurchaseCardId(data[0].id);
+    if (results.some(result => result.error)) {
+      setReadFailed(true);
+      return;
+    }
+    setCards(results[0].data || []);
+    setPurchases(results[1].data || []);
+    setDebits(results[2].data || []);
+    setReadFailed(false);
   }
   useEffect(() => {
     load();
-  }, []);
-  async function add(e) {
+  }, [owner.id]);
+
+  async function runMutation(operation) {
+    if (mutation.current) return;
+    mutation.current = true;
+    setBusy(true);
+    try { await operation(); }
+    catch { notify("Não foi possível concluir. Confira os dados e tente novamente."); }
+    finally { mutation.current = false; setBusy(false); }
+  }
+
+  function saveCard(fields) {
+    return runMutation(async () => {
+      const data = { ...fields, logo_url: bankLogo(fields.bank) };
+      const query = supabase.from("cards");
+      const { error } = await (editor === "new" ? query.insert({ ...data, owner_id: owner.id })
+        : query.update(data).eq("owner_id", owner.id).eq("id", editor)).select("id").single();
+      if (error) return notify("Não foi possível salvar o cartão.");
+      setEditor(null);
+      await load();
+      notify(editor === "new" ? "Cartão cadastrado." : "Cartão atualizado.");
+    });
+  }
+
+  function archiveCard(card) {
+    return runMutation(async () => {
+      if (card.active && !await ask({ kind: "confirm", title: "Arquivar cartão?",
+        message: "O cartão sairá da lista de ativos. O histórico e os pagamentos de parcelas existentes permanecerão disponíveis.", confirmLabel: "Arquivar" })) return;
+      const { error } = await supabase.from("cards").update({ active: !card.active })
+        .eq("owner_id", owner.id).eq("id", card.id).select("id").single();
+      if (error) return notify("Não foi possível alterar este cartão.");
+      if (card.active) setShowArchived(true);
+      await load();
+      notify(card.active ? "Cartão arquivado." : "Cartão reativado.");
+    });
+  }
+
+  function removeCard(card) {
+    return runMutation(async () => {
+      if (!await ask({ kind: "confirm", tone: "danger", title: "Excluir este cartão?",
+        message: `O cartão ${card.name} só será excluído se isso não afetar dívidas, pagamentos ou movimentações. Esta ação é permanente.`, confirmLabel: "Excluir cartão" })) return;
+      const remove = includeCancelled => supabase.rpc("delete_unused_card", { p_card_id: card.id, p_include_cancelled: includeCancelled });
+      let result = await remove(false);
+      if (result.data === "confirmation_required" && !result.error) {
+        if (!await ask({ kind: "confirm", tone: "danger", title: "Excluir também compras canceladas?",
+          message: "As compras canceladas sem pagamentos serão removidas com o cartão. Dados financeiros e pagamentos não serão excluídos.", confirmLabel: "Excluir cartão e cancelamentos" })) return;
+        result = await remove(true);
+      }
+      if (result.data === "history_protected") return notify("Cartão com dívidas ou histórico financeiro. Use Arquivar para preservar os dados.");
+      if (result.error || result.data !== "deleted") return notify("Não foi possível excluir este cartão.");
+      setSelectedCardId(null);
+      await load();
+      notify("Cartão excluído.");
+    });
+  }
+
+  function closePurchase() {
+    setPurchaseOpen(false);
+    setPurchaseTotal("");
+    setPurchaseCount(1);
+    debitRequest.current = null;
+  }
+
+  function addPurchase(e) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
-    const { error } = await supabase
-      .from("cards")
-      .insert({
-        owner_id: owner.id,
-        bank: f.get("bank"),
-        name: f.get("name"),
-        credit_limit: Number(f.get("limit")),
-        closing_day: Number(f.get("closing")),
-        due_day: Number(f.get("due")),
-        color: f.get("color"),
-        logo_url: bankLogo(f.get("bank")),
-      });
-    if (error) return notify("Erro ao cadastrar cartão.");
-    setOpen(false);
-    load();
-    notify("Cartão cadastrado");
+    const name = String(f.get("description")).trim(), total = Number(purchaseTotal);
+    if (!mode || !name || !Number.isFinite(total) || total <= 0) return notify("Informe uma compra e um valor válidos.");
+    return runMutation(async () => {
+      if (mode === "debit") {
+        if (debitRequest.current && debitRequest.current.cardId !== chosen.id) return notify("Confira a compra anterior antes de trocar o cartão.");
+        debitRequest.current ??= { id: crypto.randomUUID(), cardId: chosen.id };
+        const { error } = await supabase.rpc("register_card_debit", {
+          p_card_id: chosen.id, p_transaction_id: debitRequest.current.id, p_name: name, p_amount: total, p_date: f.get("purchase_date"),
+        });
+        if (error) return notify("Não foi possível confirmar a compra. Confira os dados e tente novamente neste formulário.");
+        dispatchEvent(new Event("finance-data-changed"));
+        notify("Compra no débito registrada como despesa paga.");
+      } else {
+        if (debitRequest.current) return notify("Confira se o débito anterior foi registrado antes de iniciar outra compra.");
+        const count = Number(purchaseCount), due = nextCardDue(chosen);
+        const responsible = people.find(row => row.active && row.id === f.get("responsible_id"));
+        if (!responsible) return notify("Selecione o responsável pela dívida.");
+        if (!due) return notify("Edite o cartão e informe o vencimento da fatura antes de registrar uma compra.");
+        const monthly = installmentAmount(total, count);
+        const { error } = await supabase.from("card_purchases").insert({ owner_id: owner.id, card_id: chosen.id,
+          description: name, purchased_by: responsible.name, responsible_id: responsible.id, total_amount: total,
+          installment_count: count, installment_amount: monthly, first_due_date: due });
+        if (error) return notify("Não foi possível cadastrar a compra no crédito.");
+        notify(`Compra cadastrada: ${count}x de ${money(monthly)}`);
+      }
+      closePurchase();
+      await load();
+    });
   }
-  async function addPurchase(e) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget), count = Number(purchaseCount || 1), total = Number(purchaseTotal), monthly = Math.round(total / count * 100) / 100;
-    const chosen=cards.find(c=>c.id===purchaseCardId),due=nextCardDue(chosen);
-    const responsible = people.find(row => row.active && row.id === f.get("responsible_id"));
-    if (!responsible) return notify("Selecione uma pessoa ou adicione um nome à lista de responsáveis.");
-    const { error } = await supabase.from("card_purchases").insert({owner_id:owner.id,card_id:purchaseCardId,description:f.get("description"),purchased_by:responsible.name,responsible_id:responsible.id,total_amount:total,installment_count:count,installment_amount:monthly,first_due_date:due});
-    if(error)return notify("Erro ao cadastrar compra.");
-    setPurchaseOpen(false);setPurchaseTotal("");setPurchaseCount(1);load();notify(`Compra cadastrada: ${count}x de ${money(monthly)}`);
+
+  if (readFailed) return <div className="page-panel"><p role="alert">Não foi possível carregar os cartões ou o histórico.</p><button onClick={load}>Tentar novamente</button></div>;
+  if (selectedCard) {
+    const creditRows = purchases.filter(p => p.card_id === selectedCard.id);
+    const debitRows = debits.filter(p => p.debit_card_id === selectedCard.id);
+    return <>
+      <CardDetail card={selectedCard} purchases={creditRows} debits={debitRows} back={() => { setEditor(null); setSelectedCardId(null); }} reload={load} notify={notify}
+        management={<div className="page-actions card-management-actions">
+          <button disabled={busy} onClick={() => setEditor(editor ? null : selectedCard.id)}><Pencil/>Editar cartão</button>
+          <button disabled={busy} onClick={() => archiveCard(selectedCard)}>{selectedCard.active ? "Arquivar cartão" : "Reativar cartão"}</button>
+          <button className="danger-text" disabled={busy} onClick={() => removeCard(selectedCard)}><Trash2/>Excluir cartão</button>
+        </div>} />
+      {editor === selectedCard.id && <Modal title="Editar cartão" close={() => !busy && setEditor(null)}><CardForm key={editor} card={selectedCard} onSave={saveCard} onCancel={() => setEditor(null)} busy={busy} /></Modal>}
+    </>;
   }
-  if(selectedCard)return <CardDetail card={selectedCard} purchases={purchases.filter(p=>p.card_id===selectedCard.id)} back={()=>setSelectedCard(null)} reload={load} notify={notify}/>;
+
+  const visibleCards = cards.filter(card => showArchived ? !card.active : card.active);
   return (
     <>
       <div className="page-head">
@@ -1617,46 +1718,28 @@ function CardsModule({ owner, notify }) {
           <h2>Meus cartões</h2>
           <p>Controle limites e datas de fechamento.</p>
         </div>
-        <div className="page-actions"><button onClick={() => setPurchaseOpen(!purchaseOpen)} disabled={!cards.length}><Plus/>Nova compra</button><button className="primary" onClick={() => setOpen(!open)}><Plus/>Novo cartão</button></div>
+        <div className="page-actions"><button onClick={() => setShowArchived(!showArchived)}>{showArchived ? "Ver ativos" : "Ver arquivados"}</button><button onClick={() => purchaseOpen ? closePurchase() : setPurchaseOpen(true)} disabled={!activeCards.length || busy}><Plus/>Nova compra</button><button className="primary" onClick={() => setEditor(editor ? null : "new")} disabled={busy}><Plus/>Novo cartão</button></div>
       </div>
-      {open && (
-        <form className="inline-form" onSubmit={add}>
-          <label>
-            Banco
-            <input name="bank" required />
-          </label>
-          <label>
-            Nome do cartão
-            <input name="name" required />
-          </label>
-          <label>
-            Limite
-            <input name="limit" type="number" min="0" step=".01" required />
-          </label>
-          <label>
-            Fechamento
-            <input name="closing" type="number" min="1" max="31" required />
-          </label>
-          <label>
-            Vencimento
-            <input name="due" type="number" min="1" max="31" required />
-          </label>
-          <label>
-            Cor
-            <input name="color" type="color" defaultValue="#6445ed" />
-          </label>
-          <div className="form-actions"><button type="button" onClick={()=>setOpen(false)}>Cancelar</button><button className="primary">Salvar cartão</button></div>
-        </form>
-      )}
-      {purchaseOpen&&<form className="inline-form" onSubmit={addPurchase}><label>Cartão<select value={purchaseCardId} onChange={e=>setPurchaseCardId(e.target.value)} required>{cards.map(c=><option value={c.id} key={c.id}>{c.name} · {c.bank}</option>)}</select></label><label>Compra<input name="description" required/></label><DebtPersonField /><label>Valor total<input type="number" min=".01" step=".01" value={purchaseTotal} onChange={e=>setPurchaseTotal(e.target.value)} required/></label><label>Parcelas<input type="number" min="1" max="120" value={purchaseCount} onChange={e=>setPurchaseCount(e.target.value)} required/><small>Parcela mensal: {money(Number(purchaseTotal||0)/Number(purchaseCount||1))}</small></label><label>Vencimento automático<input value={nextCardDue(cards.find(c=>c.id===purchaseCardId))} readOnly/><small>Definido pelo vencimento do cartão selecionado</small></label><div className="form-actions"><button type="button" onClick={()=>setPurchaseOpen(false)}>Cancelar</button><button className="primary">Salvar compra</button></div></form>}
+      {editor === "new" && <CardForm onSave={saveCard} onCancel={() => setEditor(null)} busy={busy} />}
+      {purchaseOpen && chosen && <form className="inline-form" onSubmit={addPurchase}>
+        <label>Cartão<select value={chosen.id} onChange={e => setPurchaseCardId(e.target.value)} disabled={busy} required>{activeCards.map(c => <option value={c.id} key={c.id}>{c.name} · {c.bank}</option>)}</select></label>
+        <label>Forma de pagamento<select value={mode} onChange={e => setPurchaseMode(e.target.value)} disabled={busy || purchaseModes.length < 2}>{purchaseModes.map(value => <option value={value} key={value}>{CARD_TYPES[value]}</option>)}</select></label>
+        <label>Compra<input name="description" maxLength={160} required /></label>
+        <label>Valor total<input type="number" min=".01" max="999999999999.99" step=".01" value={purchaseTotal} onChange={e => setPurchaseTotal(e.target.value)} required /></label>
+        {mode === "credit" ? <><DebtPersonField />
+          <label>Parcelas<input type="number" min="1" max="120" value={purchaseCount} onChange={e => setPurchaseCount(e.target.value)} required /><small>Parcela mensal: {money(Number(purchaseTotal || 0) / Number(purchaseCount || 1))}</small></label>
+          <label>Vencimento da fatura<input value={nextCardDue(chosen)} readOnly /></label>
+        </> : <><label>Data da compra<input name="purchase_date" type="date" defaultValue={localCardDate()} required /></label><p>O valor será lançado à vista em Movimentações, como despesa paga.</p></>}
+        <div className="form-actions"><button type="button" onClick={closePurchase} disabled={busy}>Cancelar</button><button className="primary" disabled={busy}>Salvar compra</button></div>
+      </form>}
       <div className="cards-grid">
-        {cards.map((c) => (
+        {visibleCards.map((c) => (
           <button
             type="button"
             className={`credit-card bank-card bank-${bankCardTheme(c.bank)}`}
             style={{"--card-custom":c.color||"#6445ed"}}
             key={c.id}
-            onClick={()=>setSelectedCard(c)}
+            onClick={() => { setEditor(null); setSelectedCardId(c.id); }}
             aria-label={`Abrir resumo do cartão ${c.name}, banco ${c.bank}`}
           >
             <span className="bank-card-shine"/>
@@ -1671,25 +1754,25 @@ function CardsModule({ owner, notify }) {
             <strong className="bank-card-number">{maskedCardNumber(c.id)}</strong>
             <div className="bank-card-bottom">
               <span><small>NOME DO CARTÃO</small><b>{c.name}</b></span>
-              <span><small>VENCIMENTO</small><b>Dia {c.due_day}</b></span>
+              {c.card_type !== "debit" && c.due_day && <span><small>VENCIMENTO DA FATURA</small><b>Dia {c.due_day}</b></span>}
             </div>
             <div className="bank-card-meta">
-              <span>Limite {money(Number(c.credit_limit))}</span>
+              <span>{CARD_TYPES[c.card_type] ?? CARD_TYPES.credit}{c.card_type !== "debit" && ` · Limite ${money(c.credit_limit)}`}</span>
               <em>Abrir resumo <ChevronRight/></em>
             </div>
           </button>
         ))}
-        {!cards.length && <EmptyState text="Nenhum cartão cadastrado." />}
+        {!visibleCards.length && <EmptyState text={showArchived ? "Nenhum cartão arquivado." : "Nenhum cartão ativo."} />}
       </div>
     </>
   );
 }
 
-function CardDetail({card,purchases,back,reload,notify}){
+function CardDetail({card,purchases,debits,back,reload,notify,management}){
   const[dialog,setDialog]=useState(null),[selected,setSelected]=useState([]),open=purchases.filter(p=>p.status==='open'),totals=calculateCardPayment(purchases),currentTotal=totals.current,remainingTotal=totals.remaining;
   function toggle(id){setSelected(v=>v.includes(id)?v.filter(x=>x!==id):[...v,id])}
   async function pay(all){const{data,error}=await supabase.rpc('pay_card_purchases',{p_card_id:card.id,p_purchase_ids:all?null:selected,p_pay_all:all});if(error)return notify('Não foi possível registrar o pagamento.');setDialog(null);setSelected([]);await reload();notify(all?`Cartão quitado: ${data} compra(s).`:`Pagamento parcial registrado em ${data} compra(s).`)}
-  return <div className="card-detail"><button className="back-button" onClick={back}><ArrowDownLeft/>Voltar aos cartões</button><div className="card-detail-head"><div><span>{card.bank}</span><h2>{card.name}</h2><p>Fecha dia {card.closing_day} · vence dia {card.due_day}</p></div><div><small>Parcela do mês</small><strong>{money(currentTotal)}</strong><span>Saldo total {money(remainingTotal)}</span></div><button className="primary" disabled={!open.length} onClick={()=>setDialog('choose')}><Check/>Pagar</button></div><div className="page-panel"><div className="panel-title"><div><h2>Histórico de compras</h2><p>{purchases.length} compra(s) registradas</p></div></div><div className="purchase-history"><div className="purchase-row header"><span>Compra</span><span>Responsável</span><span>Valor total</span><span>Parcelas</span><span>Parcela atual</span><span>Status</span></div>{purchases.map(p=><div className="purchase-row" key={p.id}><div><strong>{p.description}</strong><small>{new Date(p.first_due_date+'T12:00').toLocaleDateString('pt-BR')}</small></div><span>{p.purchased_by}</span><b>{money(Number(p.total_amount))}</b><span>{Math.min(p.paid_installments+1,p.installment_count)}/{p.installment_count}</span><b>{money(Number(p.installment_amount))}</b><i className={p.status}>{p.status==='paid'?'Pago':'Em aberto'}</i></div>)}{!purchases.length&&<EmptyState text="Nenhuma compra neste cartão."/>}</div></div>{dialog&&<div className="payment-dialog-bg"><div className="payment-dialog"><div className="modal-head"><div><h2>Como deseja pagar?</h2><p>{dialog==='choose'?'Escolha entre quitar o cartão ou selecionar parcelas.':'Selecione as compras que serão pagas neste mês.'}</p></div><button onClick={()=>{setDialog(null);setSelected([])}}><X/></button></div>{dialog==='choose'?<div className="payment-options"><button onClick={()=>setDialog('total')}><ShieldCheck/><strong>Pagar total</strong><span>Quitar todas as compras em débito · {money(remainingTotal)}</span></button><button onClick={()=>setDialog('partial')}><FileText/><strong>Pagamento parcial</strong><span>Escolher as parcelas atuais que serão pagas</span></button></div>:dialog==='total'?<div className="confirm-total"><AlertTriangle/><h3>Confirmar quitação total?</h3><p>Todas as {open.length} compras em aberto serão marcadas como pagas. Valor pendente: <strong>{money(remainingTotal)}</strong>.</p><button className="primary" onClick={()=>pay(true)}>Confirmar pagamento total</button></div>:<><div className="partial-list">{open.map(p=><label key={p.id}><input type="checkbox" checked={selected.includes(p.id)} onChange={()=>toggle(p.id)}/><span><strong>{p.description}</strong><small>{p.purchased_by} · parcela {p.paid_installments+1}/{p.installment_count}</small></span><b>{money(Number(p.installment_amount))}</b></label>)}</div><div className="partial-footer"><span>Selecionado: <strong>{money(calculateCardPayment(purchases,selected).current)}</strong></span><button className="primary" disabled={!selected.length} onClick={()=>pay(false)}>Pagar selecionados</button></div></>}</div></div>}</div>
+  return <div className="card-detail"><button className="back-button" onClick={back}><ArrowDownLeft/>Voltar aos cartões</button><div className="card-detail-head"><div><span>{card.bank}</span><h2>{card.name}</h2><p>{CARD_TYPES[card.card_type] ?? CARD_TYPES.credit}{!card.active && " · Arquivado"}</p>{card.card_type !== "debit" && <p>Fecha dia {card.closing_day ?? "—"} · vence dia {card.due_day ?? "—"}</p>}{card.expiry_month && <p>Validade: {card.expiry_month.slice(5,7)}/{card.expiry_month.slice(0,4)}</p>}</div>{(card.card_type !== "debit" || open.length > 0) && <div><small>Parcela do mês</small><strong>{money(currentTotal)}</strong><span>Saldo total {money(remainingTotal)}</span></div>}{(card.card_type !== "debit" || open.length > 0) && <button className="primary" disabled={!open.length} onClick={()=>setDialog('choose')}><Check/>Pagar</button>}</div>{management}{(card.card_type !== "debit" || purchases.length > 0) && <div className="page-panel"><div className="panel-title"><div><h2>Histórico de compras no crédito</h2><p>{purchases.length} compra(s) registradas</p></div></div><div className="purchase-history"><div className="purchase-row header"><span>Compra</span><span>Responsável</span><span>Valor total</span><span>Parcelas</span><span>Parcela atual</span><span>Status</span></div>{purchases.map(p=><div className="purchase-row" key={p.id}><div><strong>{p.description}</strong><small>{new Date(p.first_due_date+'T12:00').toLocaleDateString('pt-BR')}</small></div><span>{p.purchased_by}</span><b>{money(Number(p.total_amount))}</b><span>{Math.min(p.paid_installments+1,p.installment_count)}/{p.installment_count}</span><b>{money(Number(p.installment_amount))}</b><i className={p.status}>{({paid:"Pago",open:"Em aberto",cancelled:"Cancelado"})[p.status]}</i></div>)}{!purchases.length&&<EmptyState text="Nenhuma compra neste cartão."/>}</div></div>}{(card.card_type === "debit" || card.card_type === "both" || debits.length > 0) && <section className="page-panel card-debit-history"><h2>Histórico de compras no débito</h2>{debits.length ? <ul>{debits.map(item => <li key={item.id}><strong>{item.name}</strong><span>{new Date(`${item.transaction_date}T12:00`).toLocaleDateString("pt-BR")}</span><b>{money(item.amount)}</b><span>{item.status === "cancelled" ? "Cancelado" : "Pago"}</span></li>)}</ul> : <EmptyState text="Nenhuma compra no débito." />}</section>}{dialog&&<div className="payment-dialog-bg"><div className="payment-dialog"><div className="modal-head"><div><h2>Como deseja pagar?</h2><p>{dialog==='choose'?'Escolha entre quitar o cartão ou selecionar parcelas.':'Selecione as compras que serão pagas neste mês.'}</p></div><button onClick={()=>{setDialog(null);setSelected([])}}><X/></button></div>{dialog==='choose'?<div className="payment-options"><button onClick={()=>setDialog('total')}><ShieldCheck/><strong>Pagar total</strong><span>Quitar todas as compras em débito · {money(remainingTotal)}</span></button><button onClick={()=>setDialog('partial')}><FileText/><strong>Pagamento parcial</strong><span>Escolher as parcelas atuais que serão pagas</span></button></div>:dialog==='total'?<div className="confirm-total"><AlertTriangle/><h3>Confirmar quitação total?</h3><p>Todas as {open.length} compras em aberto serão marcadas como pagas. Valor pendente: <strong>{money(remainingTotal)}</strong>.</p><button className="primary" onClick={()=>pay(true)}>Confirmar pagamento total</button></div>:<><div className="partial-list">{open.map(p=><label key={p.id}><input type="checkbox" checked={selected.includes(p.id)} onChange={()=>toggle(p.id)}/><span><strong>{p.description}</strong><small>{p.purchased_by} · parcela {p.paid_installments+1}/{p.installment_count}</small></span><b>{money(Number(p.installment_amount))}</b></label>)}</div><div className="partial-footer"><span>Selecionado: <strong>{money(calculateCardPayment(purchases,selected).current)}</strong></span><button className="primary" disabled={!selected.length} onClick={()=>pay(false)}>Pagar selecionados</button></div></>}</div></div>}</div>
 }
 
 function FinancialIntelligence({owner,tx,notify,refresh,ask}){
