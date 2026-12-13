@@ -69,6 +69,7 @@ import ExpenseElimination from "./ExpenseElimination";
 import { DebtPeopleProvider, DebtPersonField, useDebtPeople } from "./features/debts/DebtPeople";
 import "./features/debts/debt-people.css";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { MoneyInput } from "./components/MoneyInput";
 import { AuthGate } from "./features/auth/AuthGate";
 import { DeliveryDiary } from "./features/deliveries/DeliveryDiary";
 import { CardForm } from "./features/cards/CardForm";
@@ -86,11 +87,15 @@ import {
   runSalarySchedule,
 } from "./features/app-shell/app-shell-service";
 import { UnifiedMovements } from "./features/movements/UnifiedMovements";
+import { NewMovementForm } from "./features/movements/NewMovementForm";
+import { insertManualMovement, settleManualObligation } from "./features/movements/movements-service";
+import { isPendingObligation, obligationPaymentAmount } from "./features/movements/movement-utils";
 import { ReportsModule } from "./features/reports/ReportsModule";
 import { downloadBlob as exportDownload } from "./lib/download";
 import {
   calculateCardPayment,
   calculateSavings,
+  formatBRLInput,
   installmentAmount,
   money,
   monthStart,
@@ -131,11 +136,14 @@ const debts = [];
 const owed = [];
 
 function FinanceApp({ owner }) {
+  const { people } = useDebtPeople();
+  const [debtorContacts, setDebtorContacts] = useState([]);
   const [page, setPage] = useState("Início"),
     [menu, setMenu] = useState(false),
     [sidebarCollapsed, setSidebarCollapsed] = useState(()=>localStorage.getItem("finance-sidebar-collapsed")==="true"),
     [dark, setDark] = useState(() => localStorage.getItem("finance-theme") === "dark"),
     [modal, setModal] = useState(null),
+    [creatingMovement, setCreatingMovement] = useState(false),
     [toast, setToast] = useState(""),
     [tx, setTx] = useState([]),
     [query, setQuery] = useState(""),
@@ -243,24 +251,63 @@ function FinanceApp({ owner }) {
   async function loadCustomModules(){const{data}=await fetchActiveCustomModules(owner.id);setCustomModules(data||[])}
   useEffect(()=>{loadCustomModules()},[owner.id]);
   const visibleNav=[...nav.slice(0,7),...(profile.expense_plan_enabled!==false?[["Eliminar despesas",Target]]:[]),...(profile.streaming_enabled?[["Streamings",Play]]:[]),...customModules.map(m=>[`module:${m.id}`,Sparkles,m.name]),...nav.slice(7)];
-  async function addTx(e) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget),
-      total = parseBRNumber(f.get("total")),
-      count = Number(f.get("installments") || 1),
-      monthly = installmentAmount(total, count);
-    const type=f.get("type") === "in" ? "income" : "expense",
+  function openNewMovement() {
+    if (creatingMovement) return;
+    setPage("Movimentações");
+    setModal("transaction");
+    supabase.from("debtor_contacts").select("normalized_name,phone").eq("owner_id", owner.id)
+      .then(({ data }) => { if (data) setDebtorContacts(data); });
+  }
+  const findDebtorPhone = name => debtorContacts.find(contact => contact.normalized_name === normalizeName(name))?.phone ?? "";
+
+  async function addTx(f, id) {
+    const typeKey = f.get("type");
+    const name = String(f.get("name") || "").trim();
+    const notes = String(f.get("notes") || "").trim() || null;
+    const total = parseBRNumber(f.get("total"));
+    const count = Number(f.get("installments") || 1);
+    const monthly = installmentAmount(total, count);
+    const date = f.get("date");
+    if (!name || !date || !["in", "out", "payable", "receivable"].includes(typeKey) || !Number.isFinite(total) || total <= 0 || !Number.isInteger(count) || count < 1 || count > 120 || Math.round(total * 100) < count) {
+      notify("Confira a descrição, o valor e a quantidade de parcelas."); return false;
+    }
+    if (typeKey === "payable" || typeKey === "receivable") {
+      const responsible = people.find(person => person.active && person.id === f.get("responsible_id"));
+      const counterparty = typeKey === "receivable" ? responsible?.name : String(f.get("counterparty") || "").trim();
+      if (!responsible || !counterparty) { notify("Informe o responsável e confira o nome do credor ou devedor."); return false; }
+      const phone = String(f.get("phone") || "").replace(/\D/g, "") || null;
+      const totalCents = Math.round(total * 100);
+      const debtInstallment = count === 1 ? total : Math.min(Math.round(monthly * 100), Math.floor((totalCents - 1) / (count - 1))) / 100;
+      const { error } = await insertManualMovement("obligation", owner.id, id, {
+        direction: typeKey, counterparty_name: counterparty, responsible_id: responsible.id, phone,
+        description: name, category: String(f.get("cat") || "").trim() || (typeKey === "receivable" ? "Me devem" : "Eu devo"),
+        total_amount: total, remaining_amount: total, installments: count, is_installment: count > 1,
+        installment_amount: debtInstallment, paid_installments: 0, next_due_date: date, status: "open", notes,
+      });
+      if (error) { notify("Não foi possível confirmar o cadastro da dívida. Tente novamente neste formulário."); return; }
+      let contactError;
+      if (typeKey === "receivable" && phone) {
+        ({ error: contactError } = await supabase.from("debtor_contacts").upsert({ owner_id: owner.id, display_name: counterparty,
+          normalized_name: normalizeName(counterparty), phone, updated_at: new Date().toISOString() }, { onConflict: "owner_id,normalized_name" }));
+      }
+      setModal(null);
+      window.dispatchEvent(new Event("finance-data-changed"));
+      notify(contactError ? "Dívida salva; não foi possível atualizar o contato para futuras cobranças." : "Dívida cadastrada em Movimentações.");
+      return true;
+    }
+    const type=typeKey === "in" ? "income" : "expense",
       typedCategory=String(f.get("cat")||"").trim(),
       suggestion=suggestCategory(f.get("name"),type),
       category=typedCategory||suggestion.category,
-      startDate=f.get("date")||new Date().toISOString().slice(0,10),
+      startDate=date,
       dayBefore=new Date(startDate+"T12:00"),dayAfter=new Date(startDate+"T12:00");
     dayBefore.setDate(dayBefore.getDate()-2);dayAfter.setDate(dayAfter.getDate()+2);
     const{data:possibleDuplicates}=await supabase.from("transactions").select("id,name,amount,transaction_date").eq("owner_id",owner.id).eq("transaction_type",type).eq("amount",monthly).gte("transaction_date",dayBefore.toISOString().slice(0,10)).lte("transaction_date",dayAfter.toISOString().slice(0,10)).neq("status","cancelled").limit(10);
-    const duplicate=(possibleDuplicates||[]).find(item=>normalizeText(item.name)===normalizeText(f.get("name")))||possibleDuplicates?.[0];
+    const candidates = (possibleDuplicates || []).filter(item => item.id !== id);
+    const duplicate = candidates.find(item => normalizeText(item.name) === normalizeText(name)) || candidates[0];
     const row = {
-      owner_id: owner.id,
-      name: f.get("name"),
+      name,
+      notes,
       category,
       classification_source:typedCategory?"manual":suggestion.source,
       classification_confidence:typedCategory?1:suggestion.confidence,
@@ -279,28 +326,13 @@ function FinanceApp({ owner }) {
       recurrence_active:f.get("recurring")==="on",
       recurrence_day:f.get("recurring")==="on"?Number(f.get("recurrence_day")||new Date().getDate()):null,
     };
-    const { data, error } = await supabase
-      .from("transactions")
-      .insert(row)
-      .select()
-      .single();
+    const { error } = await insertManualMovement("transaction", owner.id, id, row);
     if (error) {
       notify("Não foi possível salvar. Tente novamente.");
       return;
     }
-    setTx((v) => [
-      {
-        id: data.id,
-        name: data.name,
-        cat: data.category,
-        value: Number(data.amount),
-        date: "Hoje",
-        type: f.get("type"),
-        status: "Pendente",
-      },
-      ...v,
-    ]);
     setModal(null);
+    window.dispatchEvent(new Event("finance-data-changed"));
     notify(
       duplicate
         ? `Movimentação salva, mas encontramos um possível lançamento duplicado de ${money(monthly)}.`
@@ -308,6 +340,7 @@ function FinanceApp({ owner }) {
         ? `Parcela 1/${count} salva: ${money(monthly)}`
         : "Movimentação salva no Supabase",
     );
+    return true;
   }
   return (
     <div className={`${dark ? "app dark" : "app"}${sidebarCollapsed ? " sidebar-collapsed" : ""}`} style={{"--violet":profile.app_color||"#6445ED","--user-bg":profile.background_color||"#F6F8FC"}}>
@@ -351,7 +384,7 @@ function FinanceApp({ owner }) {
       {menu && <div className="scrim" onClick={() => setMenu(false)} />}
       <nav className="mobile-bottom-nav" aria-label="Navegação principal no celular">
         {visibleNav.slice(0,2).map(([n,I,label])=><button key={n} className={page===n?"active":""} onClick={()=>setPage(n)}><I/><span>{label||n}</span></button>)}
-        <button className="mobile-bottom-add" onClick={()=>setModal("transaction")} aria-label="Nova movimentação"><Plus/></button>
+        <button className="mobile-bottom-add" onClick={openNewMovement} aria-label="Nova movimentação"><Plus/></button>
         {visibleNav.slice(2,3).map(([n,I,label])=><button key={n} className={page===n?"active":""} onClick={()=>setPage(n)}><I/><span>{label||n}</span></button>)}
         <button onClick={()=>setMenu(true)}><Menu/><span>Mais</span></button>
       </nav>
@@ -394,7 +427,7 @@ function FinanceApp({ owner }) {
               <Bell />
               <NotificationCount owner={owner} />
             </button>
-            <button className="primary" onClick={() => setModal("transaction")}>
+            <button className="primary" onClick={openNewMovement}>
               <Plus />
               Nova movimentação
             </button>
@@ -410,13 +443,15 @@ function FinanceApp({ owner }) {
               tx={tx}
             />
           ) : page === "Movimentações" ? (
-            <UnifiedMovements owner={owner} baseRows={filtered} open={() => setModal("transaction")} notify={notify} refresh={loadTransactions}/>
+            <UnifiedMovements owner={owner} baseRows={filtered} open={openNewMovement} notify={notify} refresh={loadTransactions} ask={ask} query={query}/>
           ) : page === "Me devem" ? (
             <ObligationsPage
               key="receivable"
               owner={owner}
               direction="receivable"
               notify={notify}
+              ask={ask}
+              refresh={loadTransactions}
             />
           ) : page === "Eu devo" ? (
             <ObligationsPage
@@ -424,6 +459,8 @@ function FinanceApp({ owner }) {
               owner={owner}
               direction="payable"
               notify={notify}
+              ask={ask}
+              refresh={loadTransactions}
             />
           ) : page === "Cartões" ? (
             <CardsModule owner={owner} notify={notify} ask={ask} />
@@ -459,7 +496,7 @@ function FinanceApp({ owner }) {
         </div>
       </main>
       {modal === "transaction" && (
-        <TransactionModal addTx={addTx} close={() => setModal(null)} />
+        <Modal title="Novo lançamento" close={() => !creatingMovement && setModal(null)}><NewMovementForm onSave={addTx} findPhone={findDebtorPhone} onCancel={() => setModal(null)} onBusy={setCreatingMovement} /></Modal>
       )}
       {modal === "notifications" && (
         <Modal title="Central de notificações" close={() => setModal(null)}>
@@ -494,100 +531,12 @@ const initials = (n) =>
     .map((x) => x[0])
     .join("")
     .toUpperCase();
-function TransactionModal({ addTx, close }) {
-  const [parcelled, setParcelled] = useState(false),
-    [recurring,setRecurring]=useState(false),
-    [total, setTotal] = useState(""),
-    [count, setCount] = useState(2);
-  const monthly = (parseBRNumber(total) || 0) / Number(count || 1);
-  return (
-    <Modal title="Nova movimentação" close={close}>
-      <form onSubmit={addTx} className="form">
-        <div className="seg">
-          <label>
-            <input type="radio" name="type" value="in" defaultChecked />
-            Receita
-          </label>
-          <label>
-            <input type="radio" name="type" value="out" />
-            Despesa
-          </label>
-        </div>
-        <label>
-          Descrição
-          <input
-            name="name"
-            required
-            placeholder="Ex.: Venda, mercado, salário"
-          />
-        </label>
-        <div className="fields">
-          <label>
-            Categoria
-            <input name="cat" placeholder="Automática ou digite" />
-          </label>
-          <label>
-            Valor total
-            <input
-              name="total"
-              value={total}
-              onChange={(e) => setTotal(e.target.value)}
-              required
-              type="text"
-              inputMode="decimal"
-              pattern="[0-9.]+([,][0-9]{1,2})?|[0-9]+([.][0-9]{1,2})?"
-              placeholder="R$ 0,00"
-            />
-          </label>
-        </div>
-        <label className="installment-toggle">
-          <input
-            type="checkbox"
-            checked={parcelled}
-            disabled={recurring}
-            onChange={(e) => setParcelled(e.target.checked)}
-          />
-          Parcelar este valor
-        </label>
-        <label className="installment-toggle recurring-toggle"><input name="recurring" type="checkbox" checked={recurring} onChange={e=>{setRecurring(e.target.checked);if(e.target.checked)setParcelled(false)}}/>Despesa ou receita recorrente mensal</label>
-        {recurring&&<div className="installment-box"><label>Dia mensal do vencimento<input name="recurrence_day" type="number" min="1" max="31" defaultValue={new Date().getDate()}/></label><div><span>Como funciona</span><strong>Fixa até quitação</strong><small>Aparecerá em cada mês enquanto estiver ativa.</small></div></div>}
-        {parcelled && (
-          <div className="installment-box">
-            <label>
-              Quantidade de parcelas
-              <input
-                name="installments"
-                type="number"
-                min="2"
-                max="120"
-                value={count}
-                onChange={(e) => setCount(e.target.value)}
-              />
-            </label>
-            <div>
-              <span>Valor mensal</span>
-              <strong>{money(monthly || 0)}</strong>
-              <small>Será inserida agora apenas a parcela 1/{count}.</small>
-            </div>
-          </div>
-        )}{" "}
-        {!parcelled && <input type="hidden" name="installments" value="1" />}
-        <label>Data inicial<input name="date" type="date" required defaultValue={new Date().toISOString().slice(0,10)}/></label>
-        <label>
-          Observação
-          <textarea name="notes" placeholder="Opcional" />
-        </label>
-        <button className="primary submit">Salvar movimentação</button>
-      </form>
-    </Modal>
-  );
-}
 function SalaryModal({owner,close,notify,refresh}){
   const[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[form,setForm]=useState({salary_amount:"",salary_day:5,salary_enabled:false,advance_amount:"",advance_day:20,advance_enabled:false,savings_enabled:false,savings_mode:"percentage",savings_value:"",savings_recurring:false,savings_on_salary:true,savings_on_advance:false});
-  useEffect(()=>{(async()=>{const{data}=await supabase.from("salary_settings").select("*").eq("owner_id",owner.id).maybeSingle();if(data)setForm({...data,salary_amount:Number(data.salary_amount).toFixed(2).replace(".",","),advance_amount:Number(data.advance_amount).toFixed(2).replace(".",","),savings_value:Number(data.savings_value).toFixed(data.savings_mode==="percentage"?2:2).replace(".",",")});setLoading(false)})()},[owner.id]);
+  useEffect(()=>{(async()=>{const{data}=await supabase.from("salary_settings").select("*").eq("owner_id",owner.id).maybeSingle();if(data)setForm({...data,salary_amount:formatBRLInput(data.salary_amount),advance_amount:formatBRLInput(data.advance_amount),savings_value:data.savings_mode==="percentage"?Number(data.savings_value).toFixed(2).replace(".",","):formatBRLInput(data.savings_value)});setLoading(false)})()},[owner.id]);
   const set=(key,value)=>setForm(current=>({...current,[key]:value})),salary=parseBRNumber(form.salary_amount)||0,advance=parseBRNumber(form.advance_amount)||0,savingValue=parseBRNumber(form.savings_value)||0,calc=amount=>calculateSavings(amount,form.savings_mode,savingValue),salarySaving=form.savings_enabled&&form.savings_on_salary?calc(salary):0,advanceSaving=form.savings_enabled&&form.savings_on_advance?calc(advance):0;
   async function save(e){e.preventDefault();setSaving(true);const payload={owner_id:owner.id,salary_amount:salary,salary_day:Number(form.salary_day),salary_enabled:form.salary_enabled,advance_amount:advance,advance_day:Number(form.advance_day),advance_enabled:form.advance_enabled,savings_enabled:form.savings_enabled,savings_mode:form.savings_mode,savings_value:savingValue,savings_recurring:form.savings_recurring,savings_on_salary:form.savings_on_salary,savings_on_advance:form.savings_on_advance,updated_at:new Date().toISOString()};const{error}=await supabase.from("salary_settings").upsert(payload,{onConflict:"owner_id"});if(error){setSaving(false);return notify("Não foi possível salvar a configuração salarial.")}try{const count=await runSalarySchedule(owner.id);if(count)window.dispatchEvent(new Event("finance-data-changed"));await refresh();close();notify(count?`${count} lançamento(s) processado(s) e configuração salva.`:"Configuração salarial salva.")}catch(processError){console.error("Falha no processamento salarial transacional",processError);notify("A configuração foi salva, mas o processamento será tentado novamente pela rotina automática.")}finally{setSaving(false)}}
-  return <Modal title="Central de salário" close={close}>{loading?<p>Carregando configuração…</p>:<form className="form salary-form" onSubmit={save}><section><div className="salary-section-title"><Banknote/><div><strong>Pagamento principal</strong><small>Entrada mensal do salário.</small></div></div><div className="fields"><label>Valor do salário<input value={form.salary_amount} onChange={e=>set("salary_amount",e.target.value)} inputMode="decimal" placeholder="1.234,56" required/></label><label>Dia do pagamento<input type="number" min="1" max="31" value={form.salary_day} onChange={e=>set("salary_day",e.target.value)} required/></label></div><label className="salary-check"><input type="checkbox" checked={form.salary_enabled} onChange={e=>set("salary_enabled",e.target.checked)}/><span><Check/></span>Inserir o salário automaticamente todos os meses</label></section><section><div className="salary-section-title"><CalendarDays/><div><strong>Adiantamento salarial</strong><small>Configure se você recebe adiantamento.</small></div></div><div className="fields"><label>Valor do adiantamento<input value={form.advance_amount} onChange={e=>set("advance_amount",e.target.value)} inputMode="decimal" placeholder="0,00"/></label><label>Dia do adiantamento<input type="number" min="1" max="31" value={form.advance_day} onChange={e=>set("advance_day",e.target.value)}/></label></div><label className="salary-check"><input type="checkbox" checked={form.advance_enabled} onChange={e=>set("advance_enabled",e.target.checked)}/><span><Check/></span>Inserir o adiantamento automaticamente todos os meses</label></section><section className="salary-savings"><div className="salary-section-title"><PiggyBank/><div><strong>Reserva de Poupança</strong><small>Debita do saldo e adiciona automaticamente aos investimentos.</small></div></div><label className="salary-check"><input type="checkbox" checked={form.savings_enabled} onChange={e=>set("savings_enabled",e.target.checked)}/><span><Check/></span>Habilitar Reserva de Poupança</label>{form.savings_enabled&&<><div className="fields"><label>Forma de cálculo<select value={form.savings_mode} onChange={e=>set("savings_mode",e.target.value)}><option value="percentage">Porcentagem do recebimento</option><option value="fixed">Valor fixo em reais</option></select></label><label>{form.savings_mode==="percentage"?"Porcentagem":"Valor do aporte"}<input value={form.savings_value} onChange={e=>set("savings_value",e.target.value)} inputMode="decimal" placeholder={form.savings_mode==="percentage"?"Ex.: 10,00%":"Ex.: 250,00"}/></label></div><div className="salary-apply"><label><input type="checkbox" checked={form.savings_on_salary} onChange={e=>set("savings_on_salary",e.target.checked)}/>Aplicar no salário</label><label><input type="checkbox" checked={form.savings_on_advance} onChange={e=>set("savings_on_advance",e.target.checked)}/>Aplicar no adiantamento</label></div><label className="salary-check"><input type="checkbox" checked={form.savings_recurring} onChange={e=>set("savings_recurring",e.target.checked)}/><span><Check/></span>Realizar o aporte automaticamente nas datas configuradas</label><div className="salary-preview"><span>Próximo aporte calculado</span><strong>{money(salarySaving+advanceSaving)}</strong><small>Salário: {money(salarySaving)} · Adiantamento: {money(advanceSaving)}</small></div></>}</section><p className="salary-note"><ShieldCheck/>Cada competência é registrada apenas uma vez. Se o aplicativo não estiver aberto na data, o processamento acontece no próximo acesso.</p><div className="form-actions"><button type="button" onClick={close}>Cancelar</button><button className="primary" disabled={saving}>{saving?"Salvando…":"Salvar configuração"}</button></div></form>}</Modal>
+  return <Modal title="Central de salário" close={close}>{loading?<p>Carregando configuração…</p>:<form className="form salary-form" onSubmit={save}><section><div className="salary-section-title"><Banknote/><div><strong>Pagamento principal</strong><small>Entrada mensal do salário.</small></div></div><div className="fields"><label>Valor do salário<MoneyInput value={form.salary_amount} onValueChange={v=>set("salary_amount",v)} placeholder="1.234,56" required/></label><label>Dia do pagamento<input type="number" min="1" max="31" value={form.salary_day} onChange={e=>set("salary_day",e.target.value)} required/></label></div><label className="salary-check"><input type="checkbox" checked={form.salary_enabled} onChange={e=>set("salary_enabled",e.target.checked)}/><span><Check/></span>Inserir o salário automaticamente todos os meses</label></section><section><div className="salary-section-title"><CalendarDays/><div><strong>Adiantamento salarial</strong><small>Configure se você recebe adiantamento.</small></div></div><div className="fields"><label>Valor do adiantamento<MoneyInput value={form.advance_amount} onValueChange={v=>set("advance_amount",v)} placeholder="0,00"/></label><label>Dia do adiantamento<input type="number" min="1" max="31" value={form.advance_day} onChange={e=>set("advance_day",e.target.value)}/></label></div><label className="salary-check"><input type="checkbox" checked={form.advance_enabled} onChange={e=>set("advance_enabled",e.target.checked)}/><span><Check/></span>Inserir o adiantamento automaticamente todos os meses</label></section><section className="salary-savings"><div className="salary-section-title"><PiggyBank/><div><strong>Reserva de Poupança</strong><small>Debita do saldo e adiciona automaticamente aos investimentos.</small></div></div><label className="salary-check"><input type="checkbox" checked={form.savings_enabled} onChange={e=>set("savings_enabled",e.target.checked)}/><span><Check/></span>Habilitar Reserva de Poupança</label>{form.savings_enabled&&<><div className="fields"><label>Forma de cálculo<select value={form.savings_mode} onChange={e=>{const mode=e.target.value;setForm(current=>({...current,savings_mode:mode,savings_value:mode==="fixed"?formatBRLInput(current.savings_value):String(current.savings_value).replaceAll(".","")}))}}><option value="percentage">Porcentagem do recebimento</option><option value="fixed">Valor fixo em reais</option></select></label><label>{form.savings_mode==="percentage"?"Porcentagem":"Valor do aporte"}{form.savings_mode==="percentage"?<input value={form.savings_value} onChange={e=>set("savings_value",e.target.value)} inputMode="decimal" placeholder="Ex.: 10,00%"/>:<MoneyInput value={form.savings_value} onValueChange={v=>set("savings_value",v)} placeholder="Ex.: 250,00"/>}</label></div><div className="salary-apply"><label><input type="checkbox" checked={form.savings_on_salary} onChange={e=>set("savings_on_salary",e.target.checked)}/>Aplicar no salário</label><label><input type="checkbox" checked={form.savings_on_advance} onChange={e=>set("savings_on_advance",e.target.checked)}/>Aplicar no adiantamento</label></div><label className="salary-check"><input type="checkbox" checked={form.savings_recurring} onChange={e=>set("savings_recurring",e.target.checked)}/><span><Check/></span>Realizar o aporte automaticamente nas datas configuradas</label><div className="salary-preview"><span>Próximo aporte calculado</span><strong>{money(salarySaving+advanceSaving)}</strong><small>Salário: {money(salarySaving)} · Adiantamento: {money(advanceSaving)}</small></div></>}</section><p className="salary-note"><ShieldCheck/>Cada competência é registrada apenas uma vez. Se o aplicativo não estiver aberto na data, o processamento acontece no próximo acesso.</p><div className="form-actions"><button type="button" onClick={close}>Cancelar</button><button className="primary" disabled={saving}>{saving?"Salvando…":"Salvar configuração"}</button></div></form>}</Modal>
 }
 function NotificationCount({ owner }) {
   const [count, setCount] = useState(0);
@@ -866,15 +815,15 @@ function InvestmentsModule({owner,notify}){
   const totalInvested=items.reduce((sum,item)=>sum+Number(item.initial_amount),0),totalCurrent=items.reduce((sum,item)=>sum+Number(item.current_amount),0),gain=totalCurrent-totalInvested,evolution=totalInvested?gain/totalInvested*100:0,monthlyHistory=Object.values(snapshots.reduce((months,row)=>{const key=row.reference_month.slice(0,7);months[key]||={key,label:new Date(`${key}-02T12:00`).toLocaleDateString("pt-BR",{month:"short",year:"2-digit"}),value:0};months[key].value+=Number(row.amount);return months},{})).slice(-12),historyMax=Math.max(1,...monthlyHistory.map(row=>row.value));
   async function add(e){e.preventDefault();const form=new FormData(e.currentTarget),amount=parseBRNumber(form.get("amount")),type=form.get("type"),mode=type==="Poupança"?"savings":form.get("rate_mode"),rate=mode==="savings"?null:parseBRNumber(form.get("rate"));if(!Number.isFinite(amount)||amount<=0)return notify("Informe um valor investido válido, como 1.877,19.");if(mode!=="savings"&&(!Number.isFinite(rate)||rate<=0))return notify("Informe uma taxa válida, como 82,98%.");const{data,error}=await supabase.from("investments").insert({owner_id:owner.id,name:form.get("name"),bank_name:form.get("bank"),investment_type:type,initial_amount:amount,current_amount:amount,rate_mode:mode,contracted_rate:rate,invested_at:form.get("date"),maturity_date:form.get("maturity")||null,notes:form.get("notes")||null}).select().single();if(error){console.error("Falha ao salvar investimento",error);return notify(`Não foi possível salvar: ${error.message||"verifique os dados"}.`)}const month=`${String(form.get("date")).slice(0,7)}-01`;const{error:snapshotError}=await supabase.from("investment_snapshots").insert({owner_id:owner.id,investment_id:data.id,reference_month:month,amount,contribution:amount});if(snapshotError)console.error("Falha ao salvar posição inicial",snapshotError);setOpen(false);await load();notify("Investimento adicionado à carteira.")}
   async function savePosition(e){e.preventDefault();const amount=parseBRNumber(positionValue);if(!Number.isFinite(amount)||amount<0)return notify("Informe uma posição válida.");const month=new Date().toISOString().slice(0,7)+"-01";const[{error}]=await Promise.all([supabase.from("investments").update({current_amount:amount,updated_at:new Date().toISOString()}).eq("id",position.id).eq("owner_id",owner.id),supabase.from("investment_snapshots").upsert({owner_id:owner.id,investment_id:position.id,reference_month:month,amount},{onConflict:"investment_id,reference_month"})]);if(error)return notify("Não foi possível atualizar a posição.");setPosition(null);setPositionValue("");await load();notify("Posição mensal atualizada.")}
-  function openPosition(item){setPosition(item);setPositionValue(Number(item.current_amount).toFixed(2).replace(".",","))}
+  function openPosition(item){setPosition(item);setPositionValue(formatBRLInput(item.current_amount))}
   return <div className="investments-page">
     <div className="page-head"><div><h2>Investimentos</h2><p>Acompanhe sua carteira, rentabilidade e evolução mensal por banco.</p></div><div className="page-actions"><button onClick={loadRates} disabled={loadingRates}><RefreshCw/>{loadingRates?"Atualizando…":"Atualizar taxas"}</button><button className="primary" onClick={()=>setOpen(true)}><Plus/>Novo investimento</button></div></div>
     <div className="investment-rates"><span><Landmark/><small>Selic atual</small><strong>{rates.selic==null?"—":`${rates.selic.toFixed(2)}% a.a.`}</strong></span><span><Percent/><small>CDI de referência</small><strong>{rates.cdi==null?"—":`${rates.cdi.toFixed(2)}% a.a.`}</strong></span><p>Fonte: Banco Central do Brasil (SGS){rates.updated?` · atualizada em ${rates.updated}`:""}. Valores são referências para projeção.</p></div>
     <div className="investment-summary"><div><small>Total aplicado</small><strong>{money(totalInvested)}</strong></div><div><small>Posição atual</small><strong>{money(totalCurrent)}</strong></div><div className={gain>=0?"positive":"negative"}><small>Resultado informado</small><strong>{money(gain)}</strong><span>{evolution.toFixed(2)}%</span></div></div>
     {!!monthlyHistory.length&&<section className="investment-history"><div><h3>Evolução mensal consolidada</h3><p>Com base nas posições mensais registradas em todos os bancos.</p></div><div className="investment-history-bars">{monthlyHistory.map(row=><span key={row.key} title={`${row.label}: ${money(row.value)}`}><i style={{height:`${Math.max(8,row.value/historyMax*100)}%`}}/><small>{row.label}</small><b>{money(row.value)}</b></span>)}</div></section>}
-    {open&&<form className="inline-form investment-form" onSubmit={add}><label>Nome do investimento<input name="name" required placeholder="Ex.: Reserva de emergência"/></label><label>Banco ou corretora<input name="bank" required placeholder="Ex.: Banco Inter"/></label><label>Tipo<select name="type" required>{types.map(type=><option key={type}>{type}</option>)}</select></label><label>Forma de rentabilidade<select name="rate_mode" required><option value="cdi">Percentual do CDI</option><option value="fixed">Taxa prefixada ao ano</option><option value="manual">Rentabilidade informada</option><option value="savings">Poupança — regra Selic/TR</option></select></label><label>Taxa contratada<input name="rate" type="text" inputMode="decimal" placeholder="Ex.: 110,00 (% CDI ou % a.a.)"/></label><label>Valor investido<input name="amount" type="text" inputMode="decimal" required placeholder="Ex.: 1.250,90"/></label><label>Data da aplicação<input name="date" type="date" required defaultValue={new Date().toISOString().slice(0,10)}/></label><label>Vencimento<input name="maturity" type="date"/></label><label className="wide">Observações<textarea name="notes"/></label><div className="form-actions"><button type="button" onClick={()=>setOpen(false)}>Cancelar</button><button className="primary">Salvar investimento</button></div></form>}
+    {open&&<form className="inline-form investment-form" onSubmit={add}><label>Nome do investimento<input name="name" required placeholder="Ex.: Reserva de emergência"/></label><label>Banco ou corretora<input name="bank" required placeholder="Ex.: Banco Inter"/></label><label>Tipo<select name="type" required>{types.map(type=><option key={type}>{type}</option>)}</select></label><label>Forma de rentabilidade<select name="rate_mode" required><option value="cdi">Percentual do CDI</option><option value="fixed">Taxa prefixada ao ano</option><option value="manual">Rentabilidade informada</option><option value="savings">Poupança — regra Selic/TR</option></select></label><label>Taxa contratada<input name="rate" type="text" inputMode="decimal" placeholder="Ex.: 110,00 (% CDI ou % a.a.)"/></label><label>Valor investido<MoneyInput name="amount" required placeholder="Ex.: 1.250,90"/></label><label>Data da aplicação<input name="date" type="date" required defaultValue={new Date().toISOString().slice(0,10)}/></label><label>Vencimento<input name="maturity" type="date"/></label><label className="wide">Observações<textarea name="notes"/></label><div className="form-actions"><button type="button" onClick={()=>setOpen(false)}>Cancelar</button><button className="primary">Salvar investimento</button></div></form>}
     <div className="investment-grid">{items.map(item=>{const current=Number(item.current_amount),initial=Number(item.initial_amount),change=initial?(current/initial-1)*100:0,projection=projected(item),rate=referenceRate(item);return <article className="investment-card" key={item.id}><div className="investment-card-head"><span><PiggyBank/></span><div><small>{item.bank_name}</small><h3>{item.name}</h3><p>{item.investment_type}</p></div><i>{item.rate_mode==="cdi"?`${item.contracted_rate}% do CDI`:item.rate_mode==="savings"?"Regra da poupança":`${item.contracted_rate}% a.a.`}</i></div><div className="investment-values"><span><small>Aplicado</small><strong>{money(initial)}</strong></span><span><small>Posição atual</small><strong>{money(current)}</strong></span><span className={change>=0?"positive":"negative"}><small>Evolução</small><strong>{change.toFixed(2)}%</strong></span></div><div className="investment-projection"><span>Projeção pela referência atual ({rate.toFixed(2)}% a.a.)</span><strong>{money(projection)}</strong><div><i style={{width:`${Math.min(100,Math.max(3,50+change))}%`}}/></div></div><button onClick={()=>openPosition(item)}>Registrar posição mensal</button></article>})}{!items.length&&<EmptyState text="Nenhum investimento cadastrado."/>}</div>
-    {position&&<Modal title="Registrar posição mensal" close={()=>setPosition(null)}><form className="form" onSubmit={savePosition}><p className="modal-context">Informe o saldo atual mostrado pelo banco para acompanhar a evolução real de {position.name}.</p><label>Valor atual<input value={positionValue} onChange={e=>setPositionValue(e.target.value)} inputMode="decimal" placeholder="0,00" required/></label><button className="primary submit">Atualizar evolução</button></form></Modal>}
+    {position&&<Modal title="Registrar posição mensal" close={()=>setPosition(null)}><form className="form" onSubmit={savePosition}><p className="modal-context">Informe o saldo atual mostrado pelo banco para acompanhar a evolução real de {position.name}.</p><label>Valor atual<MoneyInput value={positionValue} onValueChange={setPositionValue} placeholder="0,00" required/></label><button className="primary submit">Atualizar evolução</button></form></Modal>}
   </div>
 }
 
@@ -1171,6 +1120,7 @@ function CustomModulePage({owner,module,notify}){
     if(financial.enabled){
       const amount=parseBRNumber(data[financial.valueField]);
       if(!Number.isFinite(amount)||amount<=0)return notify("Informe um valor válido, por exemplo 55,90.");
+      data[financial.valueField] = amount;
       const direction=financial.direction==="both"?(data[financial.directionField]==="Pagamento"?"expense":"income"):financial.direction;
       const date=data[financial.dateField]||new Date().toISOString().slice(0,10),description=data[financial.descriptionField]||module.name;
       const{data:transaction,error:transactionError}=await supabase.from("transactions").insert({owner_id:owner.id,name:`${module.name}: ${description}`,category:module.name,amount,total_amount:amount,installment_amount:amount,transaction_type:direction,transaction_date:date,status:"pending",is_installment:false,installment_count:1,installment_number:1,notes:`Criado pela função ${module.name}`}).select("id").single();
@@ -1188,21 +1138,18 @@ function CustomModulePage({owner,module,notify}){
     setOpen(false);await load();window.dispatchEvent(new Event("finance-data-changed"));notify(financial.enabled?"Registro financeiro sincronizado com o saldo.":"Registro salvo na função.");const automatic=automations.find(a=>a.kind==="whatsapp"&&a.trigger==="after_save");if(automatic)runWhatsApp(data,automatic)
   }
   async function settle(entry){const finance=entry.data?._finance;if(!finance||finance.status==="paid")return;const status=finance.direction==="income"?"received":"paid";const results=await Promise.all([supabase.from("transactions").update({status}).eq("id",finance.transactionId).eq("owner_id",owner.id),finance.obligationId?supabase.from("obligations").update({status:"paid",remaining_amount:0,paid_installments:1}).eq("id",finance.obligationId).eq("owner_id",owner.id):Promise.resolve({error:null}),supabase.from("custom_module_entries").update({data:{...entry.data,_finance:{...finance,status:"paid"}}}).eq("id",entry.id).eq("owner_id",owner.id)]);if(results.some(result=>result.error))return notify("Não foi possível concluir esta baixa.");await load();window.dispatchEvent(new Event("finance-data-changed"));notify(finance.direction==="income"?"Recebimento confirmado.":"Pagamento confirmado.")}
-  const inputFor=field=>field.type==="textarea"?<textarea name={field.name} required={field.required}/>:field.type==="select"?<select name={field.name} required={field.required}><option value="">Selecione</option>{(field.options||[]).map(option=><option key={option}>{option}</option>)}</select>:field.type==="number"?<input name={field.name} type="text" inputMode="decimal" placeholder="0,00" pattern="[0-9.]+([,][0-9]{1,2})?|[0-9]+([.][0-9]{1,2})?" required={field.required}/>:<input name={field.name} type={field.type||"text"} required={field.required}/>;
+  const inputFor=field=>financial.enabled&&field.name===financial.valueField?<MoneyInput name={field.name} required={field.required} placeholder="0,00"/>:field.type==="textarea"?<textarea name={field.name} required={field.required}/>:field.type==="select"?<select name={field.name} required={field.required}><option value="">Selecione</option>{(field.options||[]).map(option=><option key={option}>{option}</option>)}</select>:field.type==="number"?<input name={field.name} type="text" inputMode="decimal" placeholder="0,00" pattern="[0-9.]+([,][0-9]{1,2})?|[0-9]+([.][0-9]{1,2})?" required={field.required}/>:<input name={field.name} type={field.type||"text"} required={field.required}/>;
   return <div className="custom-module-page"><div className="page-head"><div><h2>{module.name}</h2><p>Tela criada automaticamente com campos, ações e regras personalizadas.</p></div><button className="primary" onClick={()=>setOpen(true)}><Plus/>Novo registro</button></div>{financial.enabled&&<div className="module-status-report"><div><small>Pendentes</small><strong>{statusCounts.pending}</strong></div><div className="overdue"><small>Vencidos</small><strong>{statusCounts.overdue}</strong><span>Continuam visíveis até a quitação</span></div><div className="paid"><small>Quitados</small><strong>{statusCounts.paid}</strong></div></div>}{open&&<form className="inline-form" onSubmit={add}>{fields.map(field=><label key={field.name}>{field.name}{inputFor(field)}</label>)}<div className="form-actions"><button type="button" onClick={()=>setOpen(false)}>Cancelar</button><button className="primary">Salvar registro</button></div></form>}<div className="page-panel custom-records-panel"><div className="panel-title"><div><h2>Registros</h2><p>{entries.length} cadastro(s) nesta função</p></div></div><div className="dynamic-table custom-record-grid">{entries.map(entry=><article className={`dynamic-row custom-entry state-${entryState(entry)}`} key={entry.id}><div className="custom-entry-head"><span className="custom-entry-avatar">{String(entry.data?.[financial.descriptionField]||entry.data?.[fields[0]?.name]||module.name).charAt(0).toUpperCase()}</span><div><small>{financial.descriptionField||fields[0]?.name||"Registro"}</small><h3>{entry.data?.[financial.descriptionField]||entry.data?.[fields[0]?.name]||"Registro"}</h3></div><i className={`entry-status ${entryState(entry)}`}>{statusLabel(entry)}</i></div><div className="custom-entry-fields">{fields.filter(field=>field.name!==financial.descriptionField&&!/^status$/i.test(field.name)).map(field=><span className={field.name===financial.valueField?"value-field":""} key={field.name}><small>{field.name}</small><strong>{field.name===financial.valueField&&Number.isFinite(parseBRNumber(entry.data?.[field.name]))?money(parseBRNumber(entry.data?.[field.name])):entry.data?.[field.name]||"—"}</strong></span>)}</div>{reminderFor(entry)&&<i className="entry-reminder"><Bell/>{reminderFor(entry)}</i>}<div className="entry-actions">{entry.data?._finance&&<button className="finance-action" disabled={entry.data._finance.status==="paid"} onClick={()=>settle(entry)}><Check/>{entry.data._finance.status==="paid"?(entry.data._finance.direction==="income"?"Recebido":"Pago"):(entry.data._finance.direction==="income"?"Receber":"Pagar")}</button>}{automations.filter(a=>a.kind==="whatsapp"&&a.trigger==="manual").map(rule=><button key={rule.id} onClick={()=>runWhatsApp(entry.data,rule)}><Send/>{rule.name}</button>)}</div></article>)}{!entries.length&&<EmptyState text="Nenhum registro nesta função."/>}</div></div></div>
 }
 
 const normalizeName = (n) =>
   n.trim().replace(/\s+/g, " ").toLocaleUpperCase("pt-BR");
-function ObligationsPage({ owner, direction, notify }) {
+function ObligationsPage({ owner, direction, notify, ask, refresh }) {
   const [items, setItems] = useState([]),
     [contacts, setContacts] = useState([]),
-    [open, setOpen] = useState(false),
-    [selectedName, setSelectedName] = useState(""),
-    [phone, setPhone] = useState(""),
-    [parcelled, setParcelled] = useState(false),
-    [formTotal, setFormTotal] = useState(""),
-    [parcelCount, setParcelCount] = useState(2);
+    [editing, setEditing] = useState(null);
+  const settling = useRef(false);
+  const [busy, setBusy] = useState(false);
   const isRecv = direction === "receivable";
   const { people } = useDebtPeople();
   async function load() {
@@ -1226,88 +1173,29 @@ function ObligationsPage({ owner, direction, notify }) {
   }
   useEffect(() => {
     load();
-  }, [direction]);
-  function selectPerson(name) {
-    setSelectedName(name);
-    const found = contacts.find(
-      (c) => c.normalized_name === normalizeName(name),
-    );
-    setPhone(found?.phone || "");
-  }
-  async function add(e) {
-    e.preventDefault();
-    const f = new FormData(e.currentTarget);
-    const responsible = people.find(row => row.active && row.id === f.get("responsible_id"));
-    if (!responsible) return notify("Selecione uma pessoa ou adicione um nome à lista de responsáveis.");
-    const name = isRecv ? responsible.name : String(f.get("name") || "").trim(),
-      normalized = normalizeName(name),
-      amount = Number(formTotal),
-      count = parcelled ? Number(parcelCount) : 1,
-      monthly = Math.round((amount / count) * 100) / 100,
-      typedPhone = (f.get("phone") || "").replace(/\D/g, ""),
-      known = contacts.find((c) => c.normalized_name === normalized),
-      finalPhone = typedPhone || known?.phone || null;
-    if (!name) return notify("Informe o nome do credor.");
-    if (isRecv) {
-      const { error: contactError } = await supabase
-        .from("debtor_contacts")
-        .upsert(
-          {
-            owner_id: owner.id,
-            display_name: name,
-            normalized_name: normalized,
-            phone: finalPhone,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "owner_id,normalized_name" },
-        );
-      if (contactError) return notify("Não foi possível salvar o contato.");
+    window.addEventListener("finance-data-changed", load);
+    return () => window.removeEventListener("finance-data-changed", load);
+  }, [owner.id, direction]);
+  async function settle(debt) {
+    if (settling.current) return;
+    settling.current = true;
+    setBusy(true);
+    try {
+      const final = Number(debt.paid_installments) + 1 >= Number(debt.installments);
+      const amount = obligationPaymentAmount(debt);
+      if (!await ask({ kind: "confirm", title: isRecv ? "Registrar recebimento?" : "Registrar pagamento?",
+        message: `Confirme a baixa de ${money(amount)} referente a “${debt.description}”. O app não transfere dinheiro.`,
+        confirmLabel: isRecv ? "Registrar recebimento" : "Registrar pagamento" })) return;
+      const { data, error } = await settleManualObligation(owner.id, debt);
+      if (error || !data) { await load(); return notify("A baixa não foi registrada. Confira se a obrigação já foi atualizada."); }
+      window.dispatchEvent(new Event("finance-data-changed"));
+      notify(final ? "Dívida quitada." : "Parcela baixada com sucesso.");
+    } finally {
+      settling.current = false;
+      setBusy(false);
     }
-    const { error } = await supabase
-      .from("obligations")
-      .insert({
-        owner_id: owner.id,
-        direction,
-        counterparty_name: known?.display_name || name,
-        responsible_id: responsible.id,
-        phone: finalPhone,
-        description: f.get("description"),
-        total_amount: amount,
-        remaining_amount: amount,
-        is_installment: count > 1,
-        installments: count,
-        installment_amount: monthly,
-        paid_installments: 0,
-        next_due_date: f.get("due") || null,
-      });
-    if (error) return notify("Não foi possível salvar.");
-    setOpen(false);
-    setSelectedName("");
-    setPhone("");
-    setFormTotal("");
-    setParcelled(false);
-    load();
-    notify(
-      count > 1
-        ? `Plano de ${count} parcelas criado. Parcela atual: ${money(monthly)}`
-        : isRecv
-          ? "Despesa vinculada ao devedor."
-          : "Obrigação salva no Supabase",
-    );
   }
-  async function settle(x) {
-    const { error } = await supabase.rpc("advance_obligation_installment", {
-      p_obligation_id: x.id,
-    });
-    if (error) return notify("Não foi possível avançar a parcela.");
-    load();
-    notify(
-      x.paid_installments + 1 >= x.installments
-        ? "Dívida quitada."
-        : `Parcela paga. Próxima: ${(x.paid_installments || 0) + 2}/${x.installments}`,
-    );
-  }
-  const total = items.reduce((a, x) => a + Number(x.remaining_amount), 0),
+  const total = items.reduce((a, x) => a + (isPendingObligation(x) ? Number(x.remaining_amount) : 0), 0),
     groups = Object.values(
       items.reduce((a, x) => {
         const person = isRecv && people.find(row => row.id === x.responsible_id);
@@ -1324,8 +1212,10 @@ function ObligationsPage({ owner, direction, notify }) {
             monthly: 0,
           };
         a[key].items.push(x);
-        a[key].total += Number(x.remaining_amount);
-        a[key].monthly += Number(x.installment_amount || x.remaining_amount);
+        if (isPendingObligation(x)) {
+          a[key].total += Number(x.remaining_amount);
+          a[key].monthly += obligationPaymentAmount(x);
+        }
         if (!a[key].phone && x.phone) a[key].phone = x.phone;
         return a;
       }, {}),
@@ -1340,86 +1230,8 @@ function ObligationsPage({ owner, direction, notify }) {
             {groups.length} pessoa(s) · {items.length} item(ns).
           </p>
         </div>
-        <button className="primary" onClick={() => setOpen(!open)}>
-          <Plus />
-          Novo cadastro
-        </button>
+        <p>Para cadastrar, use Novo lançamento em Movimentações.</p>
       </div>
-      {open && (
-        <form className="inline-form" onSubmit={add}>
-          {!isRecv && <label>
-            Nome do credor
-            <input
-              name="name"
-              value={selectedName}
-              onChange={(e) => selectPerson(e.target.value)}
-              required
-              autoComplete="off"
-            />
-          </label>}
-          <label>
-            Item ou descrição
-            <input name="description" required />
-          </label>
-          <DebtPersonField onSelect={isRecv ? selectPerson : undefined} />
-          <label>
-            Valor total
-            <input
-              value={formTotal}
-              onChange={(e) => setFormTotal(e.target.value)}
-              type="number"
-              step=".01"
-              min="0.01"
-              required
-            />
-          </label>
-          <label>
-            Primeiro vencimento
-            <input name="due" type="date" required />
-          </label>
-          {isRecv && (
-            <label>
-              WhatsApp
-              <input
-                name="phone"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="5511999999999"
-              />
-              <small>
-                {phone
-                  ? "Número vinculado a este devedor"
-                  : "Será salvo para os próximos itens"}
-              </small>
-            </label>
-          )}
-          <label className="installment-toggle">
-            <input
-              type="checkbox"
-              checked={parcelled}
-              onChange={(e) => setParcelled(e.target.checked)}
-            />
-            Parcelado?
-          </label>
-          {parcelled && (
-            <label>
-              Quantidade de parcelas
-              <input
-                type="number"
-                min="2"
-                max="120"
-                value={parcelCount}
-                onChange={(e) => setParcelCount(e.target.value)}
-              />
-              <small>
-                Valor mensal:{" "}
-                {money(Number(formTotal || 0) / Number(parcelCount || 1))}
-              </small>
-            </label>
-          )}
-          <div className="form-actions"><button type="button" onClick={()=>setOpen(false)}>Cancelar</button><button className="primary">Salvar e vincular</button></div>
-        </form>
-      )}
       <div className="debt-grid grouped">
         {groups.map((g) => (
           <DebtorGroup
@@ -1427,6 +1239,8 @@ function ObligationsPage({ owner, direction, notify }) {
             group={g}
             isRecv={isRecv}
             settle={settle}
+            edit={setEditing}
+            busy={busy}
             notify={notify}
           />
         ))}
@@ -1434,11 +1248,12 @@ function ObligationsPage({ owner, direction, notify }) {
           <EmptyState text="Nenhum registro cadastrado ainda." />
         )}
       </div>
+      {editing && <UnifiedMovements owner={owner} notify={notify} ask={ask} refresh={refresh} initialObligation={editing} close={() => setEditing(null)} />}
     </>
   );
 }
 
-function DebtorGroup({ group, isRecv, settle, notify }) {
+function DebtorGroup({ group, isRecv, settle, edit, busy, notify }) {
   const [expanded, setExpanded] = useState(true),
     [sharing,setSharing]=useState(false),
     cardRef = useRef(null),
@@ -1447,8 +1262,8 @@ function DebtorGroup({ group, isRecv, settle, notify }) {
       month: "long",
       year: "numeric",
     }),
-    openItems = group.items.filter((x) => x.status !== "paid");
-  const chargeText = () => `Olá, ${group.name}! Segue o resumo das despesas de ${month}:\n${openItems.map((x) => `• ${x.description} — parcela ${(x.paid_installments || 0) + 1}/${x.installments || 1}: ${money(Number(x.installment_amount || x.remaining_amount))}`).join("\n")}\n\nTotal deste mês: ${money(group.monthly)}\nSaldo total pendente: ${money(group.total)}`;
+    openItems = group.items.filter(isPendingObligation);
+  const chargeText = () => `Olá, ${group.name}! Segue o resumo das despesas de ${month}:\n${openItems.map((x) => `• ${x.description} — parcela ${(x.paid_installments || 0) + 1}/${x.installments || 1}: ${money(obligationPaymentAmount(x))}`).join("\n")}\n\nTotal deste mês: ${money(group.monthly)}\nSaldo total pendente: ${money(group.total)}`;
   function openWhatsApp(){
     if(!group.phone)return notify("Cadastre o WhatsApp do devedor para enviar a cobrança.");
     if(!openItems.length)return notify("Não existem valores pendentes para cobrar.");
@@ -1508,7 +1323,7 @@ function DebtorGroup({ group, isRecv, settle, notify }) {
               <div>
                 <strong>{x.description}</strong>
                 <small>
-                  Parcela {(x.paid_installments || 0) + 1}/{x.installments || 1}
+                  Parcela {Math.min((x.paid_installments || 0) + 1, x.installments || 1)}/{x.installments || 1}
                   {" · "}
                   {x.next_due_date
                     ? new Date(x.next_due_date + "T12:00").toLocaleDateString(
@@ -1517,15 +1332,17 @@ function DebtorGroup({ group, isRecv, settle, notify }) {
                     : "Sem vencimento"}
                 </small>
               </div>
-              <b>{money(Number(x.installment_amount || x.remaining_amount))}</b>
-              <button disabled={x.status === "paid"} onClick={() => settle(x)}>
+              <b>{money(isPendingObligation(x) ? obligationPaymentAmount(x) : Number(x.installment_amount))}</b>
+              <div className="debt-line-actions"><button disabled={busy || !isPendingObligation(x)} onClick={() => settle(x)}>
                 <Check />
                 {x.status === "paid"
-                  ? "Recebido"
+                  ? isRecv ? "Recebido" : "Pago"
+                  : x.status === "cancelled" ? "Cancelado"
                   : isRecv
                     ? "Receber"
                     : "Pagar"}
               </button>
+              <button type="button" disabled={busy} onClick={() => edit(x)} aria-label={`Editar ${x.description}`}><Pencil />Editar</button></div>
             </div>
           ))}
           <div className="group-total">
@@ -1665,7 +1482,7 @@ function CardsModule({ owner, notify, ask }) {
   function addPurchase(e) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
-    const name = String(f.get("description")).trim(), total = Number(purchaseTotal);
+    const name = String(f.get("description")).trim(), total = parseBRNumber(purchaseTotal);
     if (!mode || !name || !Number.isFinite(total) || total <= 0) return notify("Informe uma compra e um valor válidos.");
     return runMutation(async () => {
       if (mode === "debit") {
@@ -1725,9 +1542,9 @@ function CardsModule({ owner, notify, ask }) {
         <label>Cartão<select value={chosen.id} onChange={e => setPurchaseCardId(e.target.value)} disabled={busy} required>{activeCards.map(c => <option value={c.id} key={c.id}>{c.name} · {c.bank}</option>)}</select></label>
         <label>Forma de pagamento<select value={mode} onChange={e => setPurchaseMode(e.target.value)} disabled={busy || purchaseModes.length < 2}>{purchaseModes.map(value => <option value={value} key={value}>{CARD_TYPES[value]}</option>)}</select></label>
         <label>Compra<input name="description" maxLength={160} required /></label>
-        <label>Valor total<input type="number" min=".01" max="999999999999.99" step=".01" value={purchaseTotal} onChange={e => setPurchaseTotal(e.target.value)} required /></label>
+        <label>Valor total<MoneyInput value={purchaseTotal} onValueChange={setPurchaseTotal} required /></label>
         {mode === "credit" ? <><DebtPersonField />
-          <label>Parcelas<input type="number" min="1" max="120" value={purchaseCount} onChange={e => setPurchaseCount(e.target.value)} required /><small>Parcela mensal: {money(Number(purchaseTotal || 0) / Number(purchaseCount || 1))}</small></label>
+          <label>Parcelas<input type="number" min="1" max="120" value={purchaseCount} onChange={e => setPurchaseCount(e.target.value)} required /><small>Parcela mensal: {money((parseBRNumber(purchaseTotal) || 0) / Number(purchaseCount || 1))}</small></label>
           <label>Vencimento da fatura<input value={nextCardDue(chosen)} readOnly /></label>
         </> : <><label>Data da compra<input name="purchase_date" type="date" defaultValue={localCardDate()} required /></label><p>O valor será lançado à vista em Movimentações, como despesa paga.</p></>}
         <div className="form-actions"><button type="button" onClick={closePurchase} disabled={busy}>Cancelar</button><button className="primary" disabled={busy}>Salvar compra</button></div>
@@ -1783,14 +1600,14 @@ function FinancialIntelligence({owner,tx,notify,refresh,ask}){
   const monthTotals=key=>tx.filter(item=>String(item.rawDate||"").startsWith(key)).reduce((acc,item)=>{acc[item.type]+=Number(item.value);return acc},{in:0,out:0}),current=monthTotals(thisKey),prior=monthTotals(previousKey),difference=current.in-current.out-(prior.in-prior.out);
   async function reviewDuplicate(item,status){const{error}=await supabase.from("transactions").update({duplicate_review_status:status}).eq("id",item.id).eq("owner_id",owner.id);if(error)return notify("Não foi possível registrar a revisão.");await refresh();notify(status==="dismissed"?"Alerta descartado.":"Duplicidade confirmada; o lançamento foi mantido para sua decisão.")}
   async function saveGoal(e){e.preventDefault();const f=new FormData(e.currentTarget),target=parseBRNumber(f.get("target")),currentAmount=parseBRNumber(f.get("current"))||0;if(!Number.isFinite(target)||target<=0)return notify("Informe um valor de meta válido.");if(currentAmount<0)return notify("O valor reservado não pode ser negativo.");const payload={name:String(f.get("name")||"").trim(),target_amount:target,current_amount:Math.min(currentAmount,target),target_date:f.get("date"),priority:f.get("priority"),notes:f.get("notes")||null,status:currentAmount>=target?"completed":"active",updated_at:new Date().toISOString()},query=editingGoal?supabase.from("financial_goals").update(payload).eq("id",editingGoal.id).eq("owner_id",owner.id):supabase.from("financial_goals").insert({...payload,owner_id:owner.id}),{error}=await query;if(error)return notify(editingGoal?"Não foi possível atualizar a meta.":"Não foi possível salvar a meta.");const wasEditing=Boolean(editingGoal);setGoalOpen(false);setEditingGoal(null);await load();notify(wasEditing?"Meta atualizada com sucesso.":"Meta financeira criada.")}function openNewGoal(){setEditingGoal(null);setGoalOpen(true)}function openEditGoal(goal){setEditingGoal(goal);setGoalOpen(true)}function closeGoalForm(){setGoalOpen(false);setEditingGoal(null)}async function deleteGoal(){if(!editingGoal)return;const accepted=await ask({kind:"confirm",tone:"danger",title:"Excluir meta?",message:`A meta “${editingGoal.name}” será excluída permanentemente. Esta ação não poderá ser desfeita.`,confirmLabel:"Excluir meta"});if(!accepted)return;const{error}=await supabase.from("financial_goals").delete().eq("id",editingGoal.id).eq("owner_id",owner.id);if(error)return notify("Não foi possível excluir a meta.");closeGoalForm();await load();notify("Meta excluída com sucesso.")}
-  async function contribute(goal){const value=await ask({kind:"input",title:"Adicionar progresso à meta",message:`Informe quanto foi reservado para “${goal.name}”.`,value:"",confirmLabel:"Adicionar à meta"});if(value==null)return;const amount=parseBRNumber(value);if(!Number.isFinite(amount)||amount<=0)return notify("Informe um valor válido.");const next=Math.min(Number(goal.target_amount),Number(goal.current_amount)+amount),{error}=await supabase.from("financial_goals").update({current_amount:next,status:next>=Number(goal.target_amount)?"completed":"active",updated_at:new Date().toISOString()}).eq("id",goal.id).eq("owner_id",owner.id);if(error)return notify("Não foi possível atualizar a meta.");await load();notify(next>=Number(goal.target_amount)?"Parabéns! Meta concluída.":"Progresso da meta atualizado.")}
+  async function contribute(goal){const value=await ask({kind:"input",money:true,title:"Adicionar progresso à meta",message:`Informe quanto foi reservado para “${goal.name}”.`,value:"",confirmLabel:"Adicionar à meta"});if(value==null)return;const amount=parseBRNumber(value);if(!Number.isFinite(amount)||amount<=0)return notify("Informe um valor válido.");const next=Math.min(Number(goal.target_amount),Number(goal.current_amount)+amount),{error}=await supabase.from("financial_goals").update({current_amount:next,status:next>=Number(goal.target_amount)?"completed":"active",updated_at:new Date().toISOString()}).eq("id",goal.id).eq("owner_id",owner.id);if(error)return notify("Não foi possível atualizar a meta.");await load();notify(next>=Number(goal.target_amount)?"Parabéns! Meta concluída.":"Progresso da meta atualizado.")}
   function simulate(e){e.preventDefault();const f=new FormData(e.currentTarget),principal=parseBRNumber(f.get("balance")),rate=(parseBRNumber(f.get("rate"))||0)/100,payment=parseBRNumber(f.get("payment")),extra=parseBRNumber(f.get("extra"))||0,base=simulateDebt({principal,monthlyRate:rate,payment}),accelerated=simulateDebt({principal,monthlyRate:rate,payment,extra});if(!base||!accelerated)return notify("A parcela precisa ser maior que os juros do mês.");setSimulation({base,accelerated,saved:base.interest-accelerated.interest})}
   const tabs=[["visao","Visão inteligente",BrainCircuit],["duplicidades","Duplicidades",CopyCheck],["quitacao","Quitação",Calculator],["metas","Metas",Target]];
   return <div className="intelligence-page"><div className="page-head"><div><h2>Inteligência financeira</h2><p>Análises seguras para decidir melhor, sem alterar seus dados automaticamente.</p></div><span className="intelligence-badge"><ShieldCheck/>Dados protegidos por RLS</span></div><div className="intelligence-tabs">{tabs.map(([key,label,Icon])=><button key={key} className={tab===key?"active":""} onClick={()=>setTab(key)}><Icon/>{label}{key==="duplicidades"&&flagged.length>0?<b>{flagged.length}</b>:null}</button>)}</div>
   {tab==="visao"&&<><div className="intelligence-summary"><article><Tags/><span><small>Classificação automática</small><strong>{classified.length} lançamento(s)</strong><p>Regras locais; Gemini poderá interpretar descrições ambíguas.</p></span></article><article><CopyCheck/><span><small>Possíveis duplicidades</small><strong>{flagged.length}</strong><p>Mesmo valor, tipo e data próxima exigem sua revisão.</p></span></article><article><CircleDollarSign/><span><small>Resultado comparado</small><strong className={difference>=0?"positive":"negative"}>{difference>=0?"+ ":""}{money(difference)}</strong><p>Diferença do resultado atual contra o mês anterior.</p></span></article><article><Target/><span><small>Metas ativas</small><strong>{goals.filter(g=>g.status==="active").length}</strong><p>Acompanhamento e valor mensal necessário calculados localmente.</p></span></article></div></>}
   {tab==="duplicidades"&&<section className="intelligence-panel"><div className="panel-title"><div><h3>Revisão de duplicidades</h3><p>Nenhum lançamento é apagado automaticamente.</p></div></div>{flagged.map(item=><article className="duplicate-row" key={item.id}><CopyCheck/><div><strong>{item.name}</strong><span>{item.cat} · {item.date}</span></div><b>{money(item.value)}</b><div><button onClick={()=>reviewDuplicate(item,"dismissed")}>Não é duplicado</button><button className="danger-text" onClick={()=>reviewDuplicate(item,"confirmed")}>Confirmar alerta</button></div></article>)}{!flagged.length&&<EmptyState text="Nenhuma possível duplicidade aguardando revisão."/>}</section>}
-  {tab==="quitacao"&&<section className="intelligence-panel debt-simulator"><div><h3>Simulação de quitação antecipada</h3><p>Compare prazo e juros usando as condições informadas pelo seu credor.</p></div><form className="inline-form" onSubmit={simulate}><label>Dívida atual<input name="balance" inputMode="decimal" required placeholder="Ex.: 5.000,00"/></label><label>Juros ao mês (%)<input name="rate" inputMode="decimal" required placeholder="Ex.: 2,50"/></label><label>Parcela atual<input name="payment" inputMode="decimal" required placeholder="Ex.: 350,00"/></label><label>Valor extra mensal<input name="extra" inputMode="decimal" placeholder="Ex.: 100,00"/></label><button className="primary"><Calculator/>Simular</button></form>{simulation&&<div className="simulation-result"><span><small>Plano atual</small><strong>{simulation.base.months} meses</strong><b>{money(simulation.base.interest)} em juros</b></span><span><small>Com antecipação</small><strong>{simulation.accelerated.months} meses</strong><b>{money(simulation.accelerated.interest)} em juros</b></span><span className="saving"><small>Economia estimada</small><strong>{money(simulation.saved)}</strong><b>{simulation.base.months-simulation.accelerated.months} meses a menos</b></span></div>}<p className="legal-note">Simulação orientativa. Confirme saldo, juros, encargos e desconto de quitação com o credor.</p></section>}
-  {tab==="metas"&&<section className="intelligence-panel"><div className="panel-title"><div><h3>Metas financeiras inteligentes</h3><p>O valor mensal necessário é recalculado conforme prazo e progresso.</p></div><button className="primary" onClick={openNewGoal}><Plus/>Nova meta</button></div>{goalOpen&&<form key={editingGoal?.id||"new-goal"} className="inline-form goal-form" onSubmit={saveGoal}><div className="goal-form-heading wide"><strong>{editingGoal?"Editar meta":"Criar nova meta"}</strong><small>{editingGoal?"Revise os dados e salve as alterações.":"Defina o objetivo e acompanhe sua evolução."}</small></div><label>Nome da meta<input name="name" required defaultValue={editingGoal?.name||""} placeholder="Ex.: Reserva de emergência"/></label><label>Valor desejado<input name="target" inputMode="decimal" required defaultValue={editingGoal?Number(editingGoal.target_amount).toLocaleString("pt-BR",{minimumFractionDigits:2}):""} placeholder="10.000,00"/></label><label>Valor já reservado<input name="current" inputMode="decimal" defaultValue={editingGoal?Number(editingGoal.current_amount).toLocaleString("pt-BR",{minimumFractionDigits:2}):""} placeholder="0,00"/></label><label>Data desejada<input name="date" type="date" required defaultValue={editingGoal?.target_date||""} min={editingGoal?.target_date<new Date().toISOString().slice(0,10)?editingGoal.target_date:new Date().toISOString().slice(0,10)}/></label><label>Prioridade<select name="priority" defaultValue={editingGoal?.priority||"high"}><option value="high">Alta</option><option value="medium">Média</option><option value="low">Baixa</option></select></label><label className="wide">Observações<textarea name="notes" defaultValue={editingGoal?.notes||""}/></label><div className="form-actions">{editingGoal&&<button type="button" className="danger-text goal-delete-button" onClick={deleteGoal}>Excluir meta</button>}<button type="button" onClick={closeGoalForm}>Cancelar</button><button className="primary">{editingGoal?"Salvar alterações":"Salvar meta"}</button></div></form>}<div className="goal-grid">{goals.map(goal=>{const target=Number(goal.target_amount),saved=Number(goal.current_amount),remaining=Math.max(0,target-saved),months=Math.max(1,(new Date(goal.target_date+"T12:00").getFullYear()-now.getFullYear())*12+new Date(goal.target_date+"T12:00").getMonth()-now.getMonth()),monthly=remaining/months,progress=Math.min(100,saved/target*100);return <article key={goal.id}><div><span className={`priority ${goal.priority}`}>{goal.priority==="high"?"Alta prioridade":goal.priority==="medium"?"Média prioridade":"Baixa prioridade"}</span><h3>{goal.name}</h3><small>Até {new Date(goal.target_date+"T12:00").toLocaleDateString("pt-BR")}</small></div><strong>{money(saved)} <small>de {money(target)}</small></strong><div className="goal-progress"><i style={{width:`${progress}%`}}/></div><p>Reserve aproximadamente <b>{money(monthly)} por mês</b>.</p><div className="goal-actions"><button onClick={()=>openEditGoal(goal)}>Editar</button><button className="primary" onClick={()=>contribute(goal)} disabled={goal.status==="completed"}>{goal.status==="completed"?"Meta concluída":"Adicionar progresso"}</button></div></article>})}{!goals.length&&<EmptyState text="Crie sua primeira meta financeira."/>}</div></section>}
+  {tab==="quitacao"&&<section className="intelligence-panel debt-simulator"><div><h3>Simulação de quitação antecipada</h3><p>Compare prazo e juros usando as condições informadas pelo seu credor.</p></div><form className="inline-form" onSubmit={simulate}><label>Dívida atual<MoneyInput name="balance" required placeholder="Ex.: 5.000,00"/></label><label>Juros ao mês (%)<input name="rate" inputMode="decimal" required placeholder="Ex.: 2,50"/></label><label>Parcela atual<MoneyInput name="payment" required placeholder="Ex.: 350,00"/></label><label>Valor extra mensal<MoneyInput name="extra" placeholder="Ex.: 100,00"/></label><button className="primary"><Calculator/>Simular</button></form>{simulation&&<div className="simulation-result"><span><small>Plano atual</small><strong>{simulation.base.months} meses</strong><b>{money(simulation.base.interest)} em juros</b></span><span><small>Com antecipação</small><strong>{simulation.accelerated.months} meses</strong><b>{money(simulation.accelerated.interest)} em juros</b></span><span className="saving"><small>Economia estimada</small><strong>{money(simulation.saved)}</strong><b>{simulation.base.months-simulation.accelerated.months} meses a menos</b></span></div>}<p className="legal-note">Simulação orientativa. Confirme saldo, juros, encargos e desconto de quitação com o credor.</p></section>}
+  {tab==="metas"&&<section className="intelligence-panel"><div className="panel-title"><div><h3>Metas financeiras inteligentes</h3><p>O valor mensal necessário é recalculado conforme prazo e progresso.</p></div><button className="primary" onClick={openNewGoal}><Plus/>Nova meta</button></div>{goalOpen&&<form key={editingGoal?.id||"new-goal"} className="inline-form goal-form" onSubmit={saveGoal}><div className="goal-form-heading wide"><strong>{editingGoal?"Editar meta":"Criar nova meta"}</strong><small>{editingGoal?"Revise os dados e salve as alterações.":"Defina o objetivo e acompanhe sua evolução."}</small></div><label>Nome da meta<input name="name" required defaultValue={editingGoal?.name||""} placeholder="Ex.: Reserva de emergência"/></label><label>Valor desejado<MoneyInput name="target" required defaultValue={editingGoal?Number(editingGoal.target_amount).toLocaleString("pt-BR",{minimumFractionDigits:2}):""} placeholder="10.000,00"/></label><label>Valor já reservado<MoneyInput name="current" defaultValue={editingGoal?Number(editingGoal.current_amount).toLocaleString("pt-BR",{minimumFractionDigits:2}):""} placeholder="0,00"/></label><label>Data desejada<input name="date" type="date" required defaultValue={editingGoal?.target_date||""} min={editingGoal?.target_date<new Date().toISOString().slice(0,10)?editingGoal.target_date:new Date().toISOString().slice(0,10)}/></label><label>Prioridade<select name="priority" defaultValue={editingGoal?.priority||"high"}><option value="high">Alta</option><option value="medium">Média</option><option value="low">Baixa</option></select></label><label className="wide">Observações<textarea name="notes" defaultValue={editingGoal?.notes||""}/></label><div className="form-actions">{editingGoal&&<button type="button" className="danger-text goal-delete-button" onClick={deleteGoal}>Excluir meta</button>}<button type="button" onClick={closeGoalForm}>Cancelar</button><button className="primary">{editingGoal?"Salvar alterações":"Salvar meta"}</button></div></form>}<div className="goal-grid">{goals.map(goal=>{const target=Number(goal.target_amount),saved=Number(goal.current_amount),remaining=Math.max(0,target-saved),months=Math.max(1,(new Date(goal.target_date+"T12:00").getFullYear()-now.getFullYear())*12+new Date(goal.target_date+"T12:00").getMonth()-now.getMonth()),monthly=remaining/months,progress=Math.min(100,saved/target*100);return <article key={goal.id}><div><span className={`priority ${goal.priority}`}>{goal.priority==="high"?"Alta prioridade":goal.priority==="medium"?"Média prioridade":"Baixa prioridade"}</span><h3>{goal.name}</h3><small>Até {new Date(goal.target_date+"T12:00").toLocaleDateString("pt-BR")}</small></div><strong>{money(saved)} <small>de {money(target)}</small></strong><div className="goal-progress"><i style={{width:`${progress}%`}}/></div><p>Reserve aproximadamente <b>{money(monthly)} por mês</b>.</p><div className="goal-actions"><button onClick={()=>openEditGoal(goal)}>Editar</button><button className="primary" onClick={()=>contribute(goal)} disabled={goal.status==="completed"}>{goal.status==="completed"?"Meta concluída":"Adicionar progresso"}</button></div></article>})}{!goals.length&&<EmptyState text="Crie sua primeira meta financeira."/>}</div></section>}
   
   </div>
 }
@@ -1800,7 +1617,7 @@ function StreamingsModule({owner,notify}){
   async function load(){const[{data:s},{data:c}]=await Promise.all([supabase.from("subscriptions").select("*").eq("owner_id",owner.id).order("created_at",{ascending:false}),supabase.from("subscription_charges").select("*,subscriptions(name)").eq("owner_id",owner.id).order("reference_month",{ascending:false})]);setSubscriptions(s||[]);setCharges(c||[])}
   useEffect(()=>{load()},[owner.id]);
   function addParticipant(){setParticipants(v=>[...v,{name:"",phone:"",amount:""}])}function updateParticipant(index,key,value){setParticipants(v=>v.map((p,i)=>i===index?{...p,[key]:value}:p))}function removeParticipant(index){setParticipants(v=>v.filter((_,i)=>i!==index))}
-  function startEdit(subscription){setEditing(subscription);setShared(subscription.is_shared);setParticipants(subscription.participants?.length?subscription.participants.map(p=>({...p,amount:String(p.amount).replace(".",",")})):[{name:"",phone:"",amount:""}]);setOpen(true)}
+  function startEdit(subscription){setEditing(subscription);setShared(subscription.is_shared);setParticipants(subscription.participants?.length?subscription.participants.map(p=>({...p,amount:formatBRLInput(p.amount)})):[{name:"",phone:"",amount:""}]);setOpen(true)}
   function close(){setOpen(false);setEditing(null);setShared(false);setParticipants([{name:"",phone:"",amount:""}])}
   async function save(e){e.preventDefault();const f=new FormData(e.currentTarget),clean=shared?participants.filter(p=>p.name.trim()).map(p=>({name:p.name.trim(),phone:p.phone.replace(/\D/g,""),amount:parseBRNumber(p.amount)})):[],payload={owner_id:owner.id,name:f.get("name"),amount:parseBRNumber(f.get("amount")),due_day:Number(f.get("due_day")),is_shared:shared,participants:clean,active:true,updated_at:new Date().toISOString()};let subscription;if(editing){const{data,error}=await supabase.from("subscriptions").update(payload).eq("id",editing.id).eq("owner_id",owner.id).select().single();if(error)return notify("Não foi possível atualizar o streaming.");subscription=data}else{const{data,error}=await supabase.from("subscriptions").insert(payload).select().single();if(error)return notify("Não foi possível salvar o streaming.");subscription=data}if(shared){const now=new Date(),last=new Date(now.getFullYear(),now.getMonth()+1,0).getDate(),due=`${reference.slice(0,8)}${String(Math.min(payload.due_day,last)).padStart(2,"0")}`;for(const person of clean)await supabase.from("subscription_charges").upsert({owner_id:owner.id,subscription_id:subscription.id,participant_name:person.name,phone:person.phone,amount:person.amount,reference_month:reference,due_date:due,status:new Date(due+"T23:59:59")<new Date()?"overdue":"pending",updated_at:new Date().toISOString()},{onConflict:"subscription_id,participant_name,reference_month"})}close();await load();notify(editing?"Streaming atualizado.":"Streaming cadastrado.")}
   function openRetroactive(){const available=subscriptions.find(item=>item.is_shared&&item.participants?.length);if(!available)return notify("Cadastre primeiro uma assinatura compartilhada e seus participantes.");setRetroSubscriptionId(available.id);setRetroOpen(true)}
@@ -1808,7 +1625,7 @@ function StreamingsModule({owner,notify}){
   async function pay(charge){const{error}=await supabase.from("subscription_charges").update({status:"paid",paid_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",charge.id).eq("owner_id",owner.id);if(error)return notify("Não foi possível registrar o pagamento.");await load();notify("Pagamento registrado.")}
   function chargeWhatsApp(personCharges){const current=personCharges.filter(c=>c.status!=="paid"&&c.status!=="cancelled"),phone=(current[0]?.phone||"").replace(/\D/g,""),total=current.reduce((sum,c)=>sum+Number(c.amount),0),items=current.map(c=>`${c.subscriptions?.name||"Streaming"} · ${new Date(c.reference_month+"T12:00").toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}: ${money(Number(c.amount))}`).join("\n");if(!phone)return notify("Cadastre o WhatsApp desta pessoa.");window.open(`https://wa.me/${phone}?text=${encodeURIComponent(`Olá, ${current[0]?.participant_name}! Segue o resumo das assinaturas compartilhadas em aberto:\n\n${items}\n\nTotal: ${money(total)}`)}`,"_blank","noopener,noreferrer")}
   const people=Object.values(charges.reduce((acc,c)=>{const key=c.participant_name.toLocaleUpperCase("pt-BR");(acc[key]??={name:c.participant_name,rows:[]}).rows.push(c);return acc},{}));
-  return <div className="streaming-page"><div className="page-head"><div><h2>Streamings</h2><p>Gerencie assinaturas e cobranças compartilhadas.</p></div><div className="page-actions"><button onClick={openRetroactive}><CalendarDays/>Cobrança retroativa</button><button className="primary" onClick={()=>setOpen(true)}><Plus/>Nova assinatura</button></div></div>{open&&<form className="inline-form streaming-form" onSubmit={save}><div className="modal-head wide"><div><h2>{editing?"Editar streaming":"Novo streaming"}</h2><p>Cadastre a assinatura e quem divide o pagamento.</p></div><button type="button" onClick={close}><X/></button></div><label>Nome<input name="name" defaultValue={editing?.name||""} placeholder="Netflix, Spotify..." required/></label><label>Valor total<input name="amount" defaultValue={editing?String(editing.amount).replace(".",","):""} inputMode="decimal" placeholder="55,90" required/></label><label>Dia do vencimento<input name="due_day" type="number" min="1" max="31" defaultValue={editing?.due_day||10} required/></label><label className="setting-row share-toggle"><span><strong>Divide com alguém?</strong><small>Crie cobranças mensais individuais</small></span><input type="checkbox" checked={shared} onChange={e=>setShared(e.target.checked)}/></label>{shared&&<div className="streaming-participants wide"><div className="participant-title"><strong>Participantes</strong><button type="button" onClick={addParticipant}><Plus/>Adicionar pessoa</button></div>{participants.map((p,i)=><div className="participant-row" key={i}><label>Nome<input value={p.name} onChange={e=>updateParticipant(i,"name",e.target.value)} required/></label><label>WhatsApp<input value={p.phone} onChange={e=>updateParticipant(i,"phone",e.target.value)} placeholder="5511999999999" required/></label><label>Valor<input value={p.amount} onChange={e=>updateParticipant(i,"amount",e.target.value)} inputMode="decimal" placeholder="19,90" required/></label>{participants.length>1&&<button type="button" onClick={()=>removeParticipant(i)}><X/></button>}</div>)}</div>}<div className="form-actions wide"><button type="button" onClick={close}>Cancelar</button><button className="primary">{editing?"Salvar alterações":"Salvar streaming"}</button></div></form>}{retroOpen&&<form className="inline-form retroactive-charge-form" onSubmit={saveRetroactive}><div className="modal-head wide"><div><h2>Adicionar cobrança retroativa</h2><p>Registre meses anteriores que ainda estão em aberto.</p></div><button type="button" onClick={()=>setRetroOpen(false)}><X/></button></div><label>Streaming<select name="subscription_id" value={retroSubscriptionId} onChange={e=>setRetroSubscriptionId(e.target.value)} required>{subscriptions.filter(item=>item.is_shared&&item.participants?.length).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Pessoa<select name="participant_name" required><option value="">Selecione</option>{retroParticipants.map(person=><option key={person.name} value={person.name}>{person.name}</option>)}</select></label><label>Mês inicial<input name="start_month" type="month" max={reference.slice(0,7)} defaultValue={reference.slice(0,7)} required/></label><label>Valor mensal opcional<input name="amount" inputMode="decimal" placeholder="Usar valor cadastrado"/></label><label className="setting-row wide"><span><strong>Gerar até o mês atual</strong><small>Inclui automaticamente todos os meses em aberto desde o mês inicial</small></span><input name="through_current" type="checkbox" defaultChecked/></label><div className="form-actions wide"><button type="button" onClick={()=>setRetroOpen(false)}>Cancelar</button><button className="primary">Adicionar cobranças</button></div></form>}<div className="streaming-subscriptions">{subscriptions.map(s=><article key={s.id}><span><Play/></span><div><small>ASSINATURA</small><h3>{s.name}</h3><p>Vence dia {s.due_day} · {s.participants?.length||0} participante(s)</p></div><strong>{money(Number(s.amount))}</strong><button onClick={()=>startEdit(s)} aria-label={`Editar ${s.name}`}><Settings/>Editar</button></article>)}{!subscriptions.length&&<EmptyState text="Nenhum streaming cadastrado."/>}</div><div className="streaming-people"><h2>Cobranças por pessoa</h2>{people.map(person=><article key={person.name}><div className="stream-person-head"><span>{person.name[0]}</span><div><h3>{person.name}</h3><small>{person.rows.filter(c=>c.status!=="paid").length} cobrança(s) em aberto</small></div><strong>{money(person.rows.filter(c=>c.status!=="paid"&&c.status!=="cancelled").reduce((a,c)=>a+Number(c.amount),0))}</strong></div><div className="stream-charge-list">{person.rows.map(c=><div key={c.id}><span><b>{c.subscriptions?.name}</b><small>{new Date(c.reference_month+"T12:00").toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</small></span><strong>{money(Number(c.amount))}</strong><i className={c.status}>{({pending:"Pendente",paid:"Pago",overdue:"Atrasado",cancelled:"Cancelado"})[c.status]}</i><button disabled={c.status==="paid"} onClick={()=>pay(c)}><Check/>{c.status==="paid"?"Pago":"Pagar"}</button></div>)}</div><button className="whatsapp" onClick={()=>chargeWhatsApp(person.rows)}><Send/>Cobrar pelo WhatsApp</button></article>)}</div><StreamingAccessBeta owner={owner} subscriptions={subscriptions} notify={notify}/><div className="streaming-history"><div><h2>Histórico geral</h2><p>Comparativo dos três meses anteriores e do mês atual.</p></div><section>{months.map(month=>{const rows=charges.filter(c=>c.reference_month===month),paid=rows.filter(c=>c.status==="paid").reduce((a,c)=>a+Number(c.amount),0),open=rows.filter(c=>c.status!=="paid"&&c.status!=="cancelled").reduce((a,c)=>a+Number(c.amount),0);return <article key={month}><small>{new Date(month+"T12:00").toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</small><strong>{money(paid+open)}</strong><span>Pago {money(paid)}</span><span>Em aberto {money(open)}</span></article>})}</section></div></div>
+  return <div className="streaming-page"><div className="page-head"><div><h2>Streamings</h2><p>Gerencie assinaturas e cobranças compartilhadas.</p></div><div className="page-actions"><button onClick={openRetroactive}><CalendarDays/>Cobrança retroativa</button><button className="primary" onClick={()=>setOpen(true)}><Plus/>Nova assinatura</button></div></div>{open&&<form className="inline-form streaming-form" onSubmit={save}><div className="modal-head wide"><div><h2>{editing?"Editar streaming":"Novo streaming"}</h2><p>Cadastre a assinatura e quem divide o pagamento.</p></div><button type="button" onClick={close}><X/></button></div><label>Nome<input name="name" defaultValue={editing?.name||""} placeholder="Netflix, Spotify..." required/></label><label>Valor total<MoneyInput name="amount" defaultValue={editing?.amount} placeholder="55,90" required/></label><label>Dia do vencimento<input name="due_day" type="number" min="1" max="31" defaultValue={editing?.due_day||10} required/></label><label className="setting-row share-toggle"><span><strong>Divide com alguém?</strong><small>Crie cobranças mensais individuais</small></span><input type="checkbox" checked={shared} onChange={e=>setShared(e.target.checked)}/></label>{shared&&<div className="streaming-participants wide"><div className="participant-title"><strong>Participantes</strong><button type="button" onClick={addParticipant}><Plus/>Adicionar pessoa</button></div>{participants.map((p,i)=><div className="participant-row" key={i}><label>Nome<input value={p.name} onChange={e=>updateParticipant(i,"name",e.target.value)} required/></label><label>WhatsApp<input value={p.phone} onChange={e=>updateParticipant(i,"phone",e.target.value)} placeholder="5511999999999" required/></label><label>Valor<MoneyInput value={p.amount} onValueChange={v=>updateParticipant(i,"amount",v)} placeholder="19,90" required/></label>{participants.length>1&&<button type="button" onClick={()=>removeParticipant(i)}><X/></button>}</div>)}</div>}<div className="form-actions wide"><button type="button" onClick={close}>Cancelar</button><button className="primary">{editing?"Salvar alterações":"Salvar streaming"}</button></div></form>}{retroOpen&&<form className="inline-form retroactive-charge-form" onSubmit={saveRetroactive}><div className="modal-head wide"><div><h2>Adicionar cobrança retroativa</h2><p>Registre meses anteriores que ainda estão em aberto.</p></div><button type="button" onClick={()=>setRetroOpen(false)}><X/></button></div><label>Streaming<select name="subscription_id" value={retroSubscriptionId} onChange={e=>setRetroSubscriptionId(e.target.value)} required>{subscriptions.filter(item=>item.is_shared&&item.participants?.length).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Pessoa<select name="participant_name" required><option value="">Selecione</option>{retroParticipants.map(person=><option key={person.name} value={person.name}>{person.name}</option>)}</select></label><label>Mês inicial<input name="start_month" type="month" max={reference.slice(0,7)} defaultValue={reference.slice(0,7)} required/></label><label>Valor mensal opcional<MoneyInput name="amount" placeholder="Usar valor cadastrado"/></label><label className="setting-row wide"><span><strong>Gerar até o mês atual</strong><small>Inclui automaticamente todos os meses em aberto desde o mês inicial</small></span><input name="through_current" type="checkbox" defaultChecked/></label><div className="form-actions wide"><button type="button" onClick={()=>setRetroOpen(false)}>Cancelar</button><button className="primary">Adicionar cobranças</button></div></form>}<div className="streaming-subscriptions">{subscriptions.map(s=><article key={s.id}><span><Play/></span><div><small>ASSINATURA</small><h3>{s.name}</h3><p>Vence dia {s.due_day} · {s.participants?.length||0} participante(s)</p></div><strong>{money(Number(s.amount))}</strong><button onClick={()=>startEdit(s)} aria-label={`Editar ${s.name}`}><Settings/>Editar</button></article>)}{!subscriptions.length&&<EmptyState text="Nenhum streaming cadastrado."/>}</div><div className="streaming-people"><h2>Cobranças por pessoa</h2>{people.map(person=><article key={person.name}><div className="stream-person-head"><span>{person.name[0]}</span><div><h3>{person.name}</h3><small>{person.rows.filter(c=>c.status!=="paid").length} cobrança(s) em aberto</small></div><strong>{money(person.rows.filter(c=>c.status!=="paid"&&c.status!=="cancelled").reduce((a,c)=>a+Number(c.amount),0))}</strong></div><div className="stream-charge-list">{person.rows.map(c=><div key={c.id}><span><b>{c.subscriptions?.name}</b><small>{new Date(c.reference_month+"T12:00").toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</small></span><strong>{money(Number(c.amount))}</strong><i className={c.status}>{({pending:"Pendente",paid:"Pago",overdue:"Atrasado",cancelled:"Cancelado"})[c.status]}</i><button disabled={c.status==="paid"} onClick={()=>pay(c)}><Check/>{c.status==="paid"?"Pago":"Pagar"}</button></div>)}</div><button className="whatsapp" onClick={()=>chargeWhatsApp(person.rows)}><Send/>Cobrar pelo WhatsApp</button></article>)}</div><StreamingAccessBeta owner={owner} subscriptions={subscriptions} notify={notify}/><div className="streaming-history"><div><h2>Histórico geral</h2><p>Comparativo dos três meses anteriores e do mês atual.</p></div><section>{months.map(month=>{const rows=charges.filter(c=>c.reference_month===month),paid=rows.filter(c=>c.status==="paid").reduce((a,c)=>a+Number(c.amount),0),open=rows.filter(c=>c.status!=="paid"&&c.status!=="cancelled").reduce((a,c)=>a+Number(c.amount),0);return <article key={month}><small>{new Date(month+"T12:00").toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</small><strong>{money(paid+open)}</strong><span>Pago {money(paid)}</span><span>Em aberto {money(open)}</span></article>})}</section></div></div>
 }
 
 function AccessDetailsModal({detail,profiles,devices,events,onClose}){
@@ -1987,7 +1804,7 @@ function AppDialog({ dialog, onAnswer }) {
       <div className="app-dialog-icon">{dialog.tone==="danger"?<AlertTriangle/>:<ShieldCheck/>}</div>
       <h2 id="app-dialog-title">{dialog.title}</h2>
       <p>{dialog.message}</p>
-      {dialog.kind==="input"&&<label>Nome da função<input ref={inputRef} value={value} onChange={e=>setValue(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&value.trim())confirm()}} maxLength="50"/></label>}
+      {dialog.kind==="input"&&<label>{dialog.money?"Valor do aporte":"Nome da função"}{dialog.money?<MoneyInput ref={inputRef} value={value} onValueChange={setValue} onKeyDown={e=>{if(e.key==="Enter"&&value.trim())confirm()}}/>:<input ref={inputRef} value={value} onChange={e=>setValue(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"&&value.trim())confirm()}} maxLength="50"/>}</label>}
       <div className="app-dialog-actions"><button onClick={cancel}>Cancelar</button><button className="primary" onClick={confirm} disabled={dialog.kind==="input"&&!value.trim()}>{dialog.confirmLabel||"Confirmar"}</button></div>
     </div>
   </div>;

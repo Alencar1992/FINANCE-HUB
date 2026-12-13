@@ -1,7 +1,8 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { CardForm } from "../src/features/cards/CardForm";
-import { cardPurchaseModes, maskCardLimit } from "../src/features/cards/card-rules";
+import { cardPurchaseModes } from "../src/features/cards/card-rules";
+import { maskBRL } from "../src/lib/finance";
 
 const card = { id: "card-1", bank: "Banco", name: "Principal", card_type: "both", credit_limit: 1130.10, closing_day: 8, due_day: 15, expiry_month: "2029-06-01" };
 
@@ -48,8 +49,8 @@ test("permite apenas as modalidades do cartão ativo", () => {
   expect(cardPurchaseModes({ active: true, card_type: "debit" })).toEqual(["debit"]);
   expect(cardPurchaseModes({ active: true })).toEqual(["credit"]);
   expect(cardPurchaseModes({ active: false, card_type: "both" })).toEqual([]);
-  expect(maskCardLimit("-15,00")).toBeNull();
-  expect(maskCardLimit("000")).toBe("0,00");
-  expect(maskCardLimit("99999999999999")).toBe("999.999.999.999,99");
-  expect(maskCardLimit("999999999999999")).toBeNull();
+  expect(maskBRL("-15,00")).toBeNull();
+  expect(maskBRL("000")).toBe("0,00");
+  expect(maskBRL("99999999999999")).toBe("999.999.999.999,99");
+  expect(maskBRL("999999999999999")).toBeNull();
 });

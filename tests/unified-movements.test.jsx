@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const service = vi.hoisted(() => ({
@@ -22,6 +22,24 @@ describe("tela unificada de movimentações", () => {
       emptySource,
       emptySource,
     ]);
+  });
+
+  it("separa a receber e a pagar dos lançamentos próprios", async () => {
+    service.fetchLinkedMovements.mockResolvedValue([{ data: [
+      { id: "o-in", direction: "receivable", counterparty_name: "Ana", description: "Divisão", installment_amount: 25, status: "open" },
+      { id: "o-out", direction: "payable", counterparty_name: "Loja", description: "Conserto", installment_amount: 80, status: "open" },
+    ] }, emptySource, emptySource]);
+    render(<UnifiedMovements owner={{ id: "owner" }} baseRows={[{ id: "in", name: "Salário", cat: "Receita", type: "in", value: 100 }]} open={vi.fn()} notify={vi.fn()} refresh={vi.fn()} />);
+    await screen.findByText("Ana · Divisão");
+    fireEvent.click(screen.getByRole("button", { name: "Me devem" }));
+    expect(screen.getByText("Ana · Divisão")).toBeInTheDocument();
+    expect(screen.queryByText("Loja · Conserto")).not.toBeInTheDocument();
+    expect(screen.queryByText("Salário")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Eu devo" }));
+    expect(screen.getByText("Loja · Conserto")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Receitas" }));
+    expect(screen.getByText("Salário")).toBeInTheDocument();
+    expect(screen.queryByText("Ana · Divisão")).not.toBeInTheDocument();
   });
 
   it("renderiza a lista e filtra receitas e despesas", async () => {
@@ -121,7 +139,7 @@ describe("tela unificada de movimentações", () => {
     expect(
       await screen.findByRole("heading", { name: "Editar movimentação" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Cartão de crédito")).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByText("Cartão de crédito")).toBeInTheDocument();
     expect(screen.getByDisplayValue("Mercado")).toBeInTheDocument();
     expect(screen.getByDisplayValue("200,00")).toBeInTheDocument();
     expect(service.fetchMovementSource).toHaveBeenCalledWith(

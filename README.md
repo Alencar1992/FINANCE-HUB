@@ -32,6 +32,12 @@ O plano de publicação e reversão está em [`docs/security/issue-28-password-l
 
 Relatórios usa o mesmo componente de listagem de Movimentações, em modo de consulta. O filtro da lista não altera os totais nem o arquivo CSV, que inclui todas as movimentações do resumo.
 
+## Movimentações e valores em reais
+
+Use **Movimentações → Novo lançamento** para cadastrar uma entrada, uma saída, **Eu devo** ou **Me devem**. As duas telas de dívida continuam disponíveis para consultar, editar, excluir com confirmação e dar baixa. **Me devem** também mantém a cobrança por WhatsApp e imagem. Registrar uma baixa não transfere dinheiro. A dívida não gera uma segunda movimentação de caixa.
+
+Nos campos monetários, digite só os números: `130001` vira `1.300,01`. Também é possível colar um valor brasileiro formatado. Datas, percentuais, quantidades e distâncias não usam a máscara monetária.
+
 ## Cartões
 
 Em **Cartões → Abrir resumo → Editar cartão**, altere o cadastro, inclusive a validade opcional em mês/ano e o limite de crédito. Digitando `113010`, o limite fica `1.130,10`. Validade física e vencimento da fatura são campos diferentes; alterar o cadastro não recalcula parcelas existentes. Nenhum número real de cartão ou código de segurança é solicitado.
@@ -52,7 +58,7 @@ Aplicar a migração `expense_plan_holder` antes de publicar o frontend da #35. 
 
 ## Diário de entregas
 
-Em **Entregas** no menu lateral (celular: **Mais → Entregas**), cadastre as plataformas e registre um dia por data. Informe a quilometragem total uma vez e os ganhos brutos separadamente por plataforma. O rendimento em km/L e o preço em R$/L são opcionais e ficam vinculados ao dia; alterações em um registro não mudam outros dias. Arquivar um app impede seu uso em novos dias sem remover os ganhos anteriores.
+Em **Entregas** no menu lateral (celular: **Mais → Entregas**), cadastre as plataformas e registre um dia por data. Informe a quilometragem total uma vez e os ganhos brutos separadamente por plataforma. Dias novos começam com **27,9 km/L** e **R$ 5,89/L**, ambos editáveis. A estimativa de litros, custo do combustível e ganho líquido é atualizada enquanto você digita. Os valores ficam vinculados ao dia; editar um registro não altera outros dias nem preenche automaticamente dados que faltavam em dias antigos. Arquivar um app impede seu uso em novos dias sem remover os ganhos anteriores.
 
 O resumo usa a semana de segunda a domingo ou o mês civil da data selecionada. Os custos são estimados por dia e arredondados em centavos antes da soma. Se algum dia não tiver rendimento, o total estimado de litros não é exibido; se faltar preço ou rendimento, o custo total e o líquido ficam indisponíveis. Nada do diário gera movimentações no caixa.
 

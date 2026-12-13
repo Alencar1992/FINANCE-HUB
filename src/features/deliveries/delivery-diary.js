@@ -24,16 +24,23 @@ export function deliveryPeriod(mode, anchor) {
 
 export const validDeliveryDate = dateIsValid;
 
-function decimal(raw, label, { optional = false, positive = false, precision = 2, max }) {
+function decimal(raw, label, { optional = false, positive = false, precision = 2, max, currency = false }) {
   const trimmed = String(raw ?? "").trim();
   if (!trimmed && optional) return null;
   const value = parseBRNumber(trimmed);
-  if (!new RegExp(`^\\d+(?:[,.]\\d{1,${precision}})?$`).test(trimmed) ||
+  const plain = new RegExp(`^\\d+(?:[,.]\\d{1,${precision}})?$`);
+  const grouped = new RegExp(`^\\d{1,3}(?:\\.\\d{3})+,\\d{1,${precision}}$`);
+  if (!(plain.test(trimmed) || (currency && grouped.test(trimmed))) ||
       !Number.isFinite(value) || value > max || (positive && value <= 0)) {
     throw new Error(`${label}: informe um valor válido${positive ? " maior que zero" : ""}, com até ${precision} casas decimais.`);
   }
   return value;
 }
+
+const distanceValue = value => decimal(value, "Quilometragem", { max: 99999.99 });
+const efficiencyValue = value => decimal(value, "Rendimento", { optional: true, positive: true, max: 999.99 });
+const priceValue = value => decimal(value, "Preço por litro", { optional: true, positive: true, precision: 4, max: 999.9999, currency: true });
+const grossValue = value => decimal(value, "Ganho bruto", { max: 99999999.99, currency: true });
 
 export function validateDelivery({ date, distance, efficiency, price, earnings }) {
   if (!dateIsValid(date)) throw new Error("Informe uma data de trabalho válida.");
@@ -45,12 +52,31 @@ export function validateDelivery({ date, distance, efficiency, price, earnings }
   }
   return {
     date,
-    distance: decimal(distance, "Quilometragem", { max: 99999.99 }),
-    efficiency: decimal(efficiency, "Rendimento", { optional: true, positive: true, max: 999.99 }),
-    price: decimal(price, "Preço por litro", { optional: true, positive: true, precision: 4, max: 999.9999 }),
+    distance: distanceValue(distance),
+    efficiency: efficiencyValue(efficiency),
+    price: priceValue(price),
     earnings: earnings.map(({ platform_id, gross }) => ({
-      platform_id, gross_amount: decimal(gross, "Ganho bruto", { max: 99999999.99 }),
+      platform_id, gross_amount: grossValue(gross),
     })),
+  };
+}
+
+export function previewDelivery({ distance, efficiency, price, earnings }) {
+  const safely = (parse, value) => { try { return parse(value); } catch { return null; } };
+  const km = safely(distanceValue, distance);
+  const amounts = earnings.map(item => safely(grossValue, item.gross));
+  const complete = amounts.length > 0 && amounts.every(amount => amount !== null);
+  const summary = summarizeDeliveries([{
+    distance_km: km ?? 0,
+    efficiency_km_l: safely(efficiencyValue, efficiency),
+    fuel_price: safely(priceValue, price),
+    delivery_earnings: amounts.map(amount => ({ gross_amount: amount ?? 0 })),
+  }]);
+  return {
+    gross: complete ? summary.gross : null,
+    liters: km === null ? null : summary.liters,
+    fuel: km === null ? null : summary.fuel,
+    net: km === null || !complete ? null : summary.net,
   };
 }
 

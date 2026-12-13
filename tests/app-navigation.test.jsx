@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
 
 const mounted = vi.hoisted(() => ({ element: null }));
+const database = vi.hoisted(() => ({ writes: [] }));
 vi.mock("react-dom/client", async (importOriginal) => {
   const original = await importOriginal();
   return {
@@ -17,17 +18,21 @@ vi.mock("../src/features/auth/AuthGate", () => ({
 vi.mock("../src/lib/supabase", () => ({
   supabase: {
     rpc: async () => ({ data: 0 }),
-    from: () => {
+    from: table => {
       const query = {};
-      for (const name of ["select", "eq", "in", "is", "lte", "limit", "order"]) query[name] = () => query;
-      query.maybeSingle = async () => ({ data: null, error: null });
-      query.then = resolve => Promise.resolve({ data: [], count: 0, error: null }).then(resolve);
+      let pending = null;
+      for (const name of ["select", "eq", "neq", "in", "is", "gte", "lte", "limit", "order"]) query[name] = () => query;
+      query.upsert = row => { pending = row; database.writes.push({ table, row }); return query; };
+      query.maybeSingle = async () => ({ data: pending ? { id: pending.id } : null, error: null });
+      query.then = resolve => Promise.resolve({ data: table === "debt_people" ? [{ id: "holder", name: "Pessoa teste", active: true, is_default: true }] : [], count: 0, error: null }).then(resolve);
       return query;
     },
   },
 }));
 
 import "../src/main";
+
+beforeEach(() => { database.writes.length = 0; });
 
 it("não oferece Calendário no menu compartilhado entre desktop e Mais no celular", async () => {
   render(mounted.element);
@@ -44,4 +49,41 @@ it("não oferece Calendário no menu compartilhado entre desktop e Mais no celul
   fireEvent.click(desktop.getByRole("button", { name: "Relatórios" }));
   expect(await screen.findByRole("button", { name: "Exportar CSV" })).toBeInTheDocument();
   expect(screen.getByRole("complementary")).not.toHaveClass("open");
+});
+
+it("mantém Eu devo e Me devem para gestão e abre o cadastro de quatro tipos só em Movimentações", async () => {
+  render(mounted.element);
+  const desktop = within(screen.getByRole("complementary"));
+  for (const [page, heading] of [["Me devem", "Total a receber"], ["Eu devo", "Total que eu devo"]]) {
+    fireEvent.click(desktop.getByRole("button", { name: page }));
+    expect(await screen.findByRole("heading", { name: heading })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Novo cadastro" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Novo lançamento" })).not.toBeInTheDocument();
+  }
+  fireEvent.click(desktop.getByRole("button", { name: "Movimentações" }));
+  fireEvent.click(screen.getAllByRole("button", { name: "Novo lançamento" }).at(-1));
+  const form = within(screen.getByRole("form", { name: "Novo lançamento" }));
+  expect(within(form.getByLabelText("Tipo de lançamento")).getAllByRole("option").map(option => option.textContent))
+    .toEqual(["Entrada", "Saída", "Eu devo", "Me devem"]);
+});
+
+it.each([
+  ["in", "transactions", { transaction_type: "income", status: "pending" }],
+  ["out", "transactions", { transaction_type: "expense", status: "pending" }],
+  ["payable", "obligations", { direction: "payable", status: "open", counterparty_name: "Oficina" }],
+  ["receivable", "obligations", { direction: "receivable", status: "open", counterparty_name: "Pessoa teste" }],
+])("salva o cadastro %s apenas no módulo correto, sem duplicar caixa", async (type, table, fields) => {
+  render(mounted.element);
+  const desktop = within(screen.getByRole("complementary"));
+  fireEvent.click(desktop.getByRole("button", { name: "Movimentações" }));
+  fireEvent.click(screen.getAllByRole("button", { name: "Novo lançamento" }).at(-1));
+  const editor = within(screen.getByRole("form", { name: "Novo lançamento" }));
+  fireEvent.change(editor.getByLabelText("Tipo de lançamento"), { target: { value: type } });
+  fireEvent.change(editor.getByLabelText("Descrição"), { target: { value: "Lançamento teste" } });
+  fireEvent.change(editor.getByLabelText("Valor total"), { target: { value: "130001" } });
+  if (type === "payable") fireEvent.change(editor.getByLabelText("Nome do credor"), { target: { value: "Oficina" } });
+  if (table === "obligations") await waitFor(() => expect(editor.getByLabelText("Responsável pela dívida")).toHaveValue("holder"));
+  fireEvent.click(editor.getByRole("button", { name: "Salvar lançamento" }));
+  await waitFor(() => expect(screen.queryByRole("form", { name: "Novo lançamento" })).not.toBeInTheDocument());
+  expect(database.writes).toEqual([{ table, row: expect.objectContaining({ owner_id: "owner-1", total_amount: 1300.01, ...fields }) }]);
 });

@@ -16,6 +16,20 @@ export const parseBRNumber = (value) => {
   return Number(raw.includes(",") ? raw.replace(/\./g, "").replace(",", ".") : raw);
 };
 
+export function maskBRL(value) {
+  if (!/^\s*(?:R\$\s*)?[\d.,\s]*$/i.test(value)) return null;
+  const digits = value.replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+  if (!digits || digits.length > 14) return digits ? null : "";
+  const padded = digits.padStart(3, "0");
+  return `${padded.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, ".")},${padded.slice(-2)}`;
+}
+
+export function formatBRLInput(value) {
+  if (value == null || value === "") return "";
+  const amount = typeof value === "number" ? value : parseBRNumber(value);
+  return Number.isFinite(amount) && amount >= 0 ? maskBRL(amount.toFixed(2)) ?? "" : "";
+}
+
 export const roundMoney = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 
 export const installmentAmount = (total, count = 1) => {

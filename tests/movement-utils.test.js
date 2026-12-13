@@ -3,6 +3,7 @@ import {
   buildMovementPayload,
   mapLinkedMovements,
   movementValue,
+  obligationPaymentAmount,
 } from "../src/features/movements/movement-utils";
 
 function form(values) {
@@ -12,6 +13,10 @@ function form(values) {
 }
 
 describe("regras de apresentação e edição de movimentações", () => {
+  it("preserva pelo menos um centavo para cada parcela futura quando o arredondamento adiantaria a quitação", () => {
+    expect(obligationPaymentAmount({ remaining_amount: 0.02, paid_installments: 2, installments: 4, installment_amount: 0.02 })).toBe(0.01);
+    expect(obligationPaymentAmount({ remaining_amount: 33.34, paid_installments: 2, installments: 3, installment_amount: 33.33 })).toBe(33.34);
+  });
   it("mapeia obrigações, cartões e streamings sem perder a origem", () => {
     const rows = mapLinkedMovements(
       [

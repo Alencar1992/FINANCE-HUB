@@ -26,8 +26,8 @@ test("mostra o líquido estimado e disponibiliza edição com os dois ganhos gra
   fireEvent.click(screen.getByRole("button", { name: /editar dia/i }));
   const form = screen.getByRole("form", { name: "Editar dia de trabalho" });
   expect(within(form).getByLabelText("Quilometragem do dia (km)")).toHaveValue("110");
-  expect(within(form).getByLabelText("Ganho bruto 1 (R$)")).toHaveValue("100");
-  expect(within(form).getByLabelText("Ganho bruto 2 (R$)")).toHaveValue("50");
+  expect(within(form).getByLabelText("Ganho bruto 1 (R$)")).toHaveValue("100,00");
+  expect(within(form).getByLabelText("Ganho bruto 2 (R$)")).toHaveValue("50,00");
   fireEvent.change(within(form).getByLabelText("Ganho bruto 1 (R$)"), { target: { value: "120,50" } });
   fireEvent.click(within(form).getByRole("button", { name: "Salvar dia" }));
   await waitFor(() => expect(saveDeliveryDay).toHaveBeenCalledWith(recordedDay, {
@@ -55,4 +55,42 @@ test("arquiva plataforma sem apagar seus ganhos do diário", async () => {
   const days = screen.getByRole("region", { name: "Dias registrados" });
   expect(within(days).getByText(/App Alfa:/)).toBeInTheDocument();
   expect(saveDeliveryPlatform).toHaveBeenCalledWith("owner", "alpha", { active: false });
+});
+
+test("novo dia estima combustível e líquido enquanto os valores são digitados", async () => {
+  fetchDeliveryDays.mockResolvedValue([]);
+  render(<DeliveryDiary ownerId="owner" initialDate="2026-12-12" />);
+  const button = await screen.findByRole("button", { name: "Registrar dia" });
+  await waitFor(() => expect(button).toBeEnabled());
+  fireEvent.click(button);
+  const form = within(screen.getByRole("form", { name: "Novo dia de trabalho" }));
+  expect(form.getByLabelText(/^Preço por litro/)).toHaveValue("5,89");
+  expect(form.getByLabelText(/^Rendimento/)).toHaveValue("27,9");
+  fireEvent.change(form.getByLabelText(/^Quilometragem/), { target: { value: "55,8" } });
+  fireEvent.change(form.getByLabelText("Plataforma 1"), { target: { value: "alpha" } });
+  fireEvent.change(form.getByLabelText("Ganho bruto 1 (R$)"), { target: { value: "10000" } });
+  const preview = within(form.getByRole("region", { name: "Estimativa do dia" }));
+  expect(preview.getByText("2 L")).toBeInTheDocument();
+  expect(preview.getByText(/11,78/)).toBeInTheDocument();
+  expect(preview.getByText(/88,22/)).toBeInTheDocument();
+  fireEvent.click(form.getByRole("button", { name: "Adicionar outro app" }));
+  fireEvent.change(form.getByLabelText("Plataforma 2"), { target: { value: "beta" } });
+  fireEvent.change(form.getByLabelText("Ganho bruto 2 (R$)"), { target: { value: "2500" } });
+  expect(preview.getByText(/113,22/)).toBeInTheDocument();
+  expect(preview.getByText("2 L")).toBeInTheDocument();
+  fireEvent.click(form.getByRole("button", { name: "Remover ganho 2" }));
+  fireEvent.change(form.getByLabelText(/^Preço por litro/), { target: { value: "600" } });
+  expect(preview.getByText(/88,00/)).toBeInTheDocument();
+  fireEvent.change(form.getByLabelText(/^Rendimento/), { target: { value: "0" } });
+  expect(preview.queryByText(/88,00/)).not.toBeInTheDocument();
+});
+
+test("preserva preço histórico de quatro casas decimais quando não editado", async () => {
+  fetchDeliveryDays.mockResolvedValue([{ ...recordedDay, fuel_price: 5.8989 }]);
+  render(<DeliveryDiary ownerId="owner" initialDate="2026-12-12" />);
+  fireEvent.click(await screen.findByRole("button", { name: /editar dia/i }));
+  const form = within(screen.getByRole("form", { name: "Editar dia de trabalho" }));
+  expect(form.getByLabelText(/^Preço por litro/)).toHaveValue("5,90");
+  fireEvent.click(form.getByRole("button", { name: "Salvar dia" }));
+  await waitFor(() => expect(saveDeliveryDay).toHaveBeenCalledWith(expect.objectContaining({ id: "day" }), expect.objectContaining({ price: 5.8989 })));
 });

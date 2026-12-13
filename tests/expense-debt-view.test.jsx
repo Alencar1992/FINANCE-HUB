@@ -55,7 +55,7 @@ it("rejeita um valor digitado com texto e salva valores válidos só para o titu
   fireEvent.change(screen.getByLabelText("Descrição"), { target: { value: "Teste" } });
   fireEvent.change(screen.getByLabelText("Valor da parcela (R$)"), { target: { value: "30x40" } });
   fireEvent.click(screen.getByRole("button", { name: "Salvar gasto" }));
-  expect(notify).toHaveBeenCalledWith("Confira a descrição, o valor e a quantidade de parcelas.");
+  expect(screen.getByLabelText("Valor da parcela (R$)")).toHaveValue("");
   expect(db.writes).toHaveLength(0);
   fireEvent.change(screen.getByLabelText("Valor da parcela (R$)"), { target: { value: "1.234,56" } });
   fireEvent.click(screen.getByRole("button", { name: "Salvar gasto" }));
