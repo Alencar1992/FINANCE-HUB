@@ -38,7 +38,7 @@ const expectedFiles = [
   '20261212022154_debt_responsibles.sql',
   '20261212122008_expense_plan_holder.sql',
   '20261212124626_delivery_diary.sql',
-  '20261213013247_card_management.sql',
+  '20261213015440_card_management.sql',
 ];
 const expected = {
   migrations: 35,
