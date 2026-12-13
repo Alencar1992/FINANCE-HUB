@@ -151,6 +151,7 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
 
   const sourceLabel = editing?.sourceLabel || "Movimentação manual";
   const isTransaction = editing?.sourceType === "transaction";
+  const isDebitCard = isTransaction && Boolean(editing.debit_card_id);
   const isObligation = editing?.sourceType === "obligation";
   const isCard = editing?.sourceType === "card_purchase";
   const isStreaming = editing?.sourceType === "subscription_charge";
@@ -273,7 +274,7 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
                 />
               </label>
             </div>
-            {(isTransaction || isObligation || isCard) && (
+            {((isTransaction && !isDebitCard) || isObligation || isCard) && (
               <label>
                 Quantidade de parcelas
                 <input
@@ -292,7 +293,7 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
                 <small>O valor mensal será recalculado automaticamente.</small>
               </label>
             )}
-            {isTransaction && (
+            {isTransaction && !isDebitCard && (
               <label>
                 Tipo financeiro
                 <select name="direction" defaultValue={editing.transaction_type}>
@@ -301,6 +302,7 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
                 </select>
               </label>
             )}
+            {isDebitCard && <input type="hidden" name="direction" value="expense" />}
             {isObligation && (
               <label>
                 Tipo financeiro
@@ -313,7 +315,10 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
             <label>
               Status
               <select name="status" defaultValue={editing.status}>
-                {isTransaction ? (
+                {isDebitCard ? <>
+                  <option value="paid">Pago</option>
+                  <option value="cancelled">Cancelado</option>
+                </> : isTransaction ? (
                   <>
                     <option value="pending">Pendente</option>
                     <option value="received">Recebido</option>
@@ -344,7 +349,7 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh }) {
                 )}
               </select>
             </label>
-            {isTransaction && (
+            {isTransaction && !isDebitCard && (
               <>
                 <label className="installment-toggle">
                   <input

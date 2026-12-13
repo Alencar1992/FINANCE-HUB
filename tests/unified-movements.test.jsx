@@ -140,4 +140,19 @@ describe("tela unificada de movimentações", () => {
     fireEvent.change(await screen.findByLabelText("Tipo financeiro"), { target: { value: "payable" } });
     expect(screen.getByLabelText("Credor")).not.toHaveAttribute("readonly");
   });
+
+  it("mantém uma compra no débito como despesa à vista ao editar", async () => {
+    const debit = { id: "debit-1", debit_card_id: "card-1", name: "Mercado", category: "Cartão de débito", total_amount: 20, transaction_date: "2026-12-12", transaction_type: "expense", installment_count: 1, status: "paid" };
+    service.fetchMovementSource.mockResolvedValue({ data: debit });
+    service.updateFinancialMovement.mockResolvedValue({ error: null });
+    render(<UnifiedMovements owner={{ id: "owner-1" }} baseRows={[{ id: debit.id, name: debit.name, cat: debit.category, value: 20, type: "out", sourceLabel: "Cartão de débito", status: "Pago" }]} open={vi.fn()} notify={vi.fn()} refresh={vi.fn()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Editar movimentação" }));
+    expect(await screen.findByRole("heading", { name: "Editar movimentação" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Quantidade de parcelas")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Movimentação recorrente mensal")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Valor total"), { target: { value: "21,50" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar alterações" }));
+    await waitFor(() => expect(service.updateFinancialMovement).toHaveBeenCalledWith("owner-1", "transaction", debit.id,
+      expect.objectContaining({ transaction_type: "expense", total_amount: 21.50, installment_count: 1, is_recurring: false, status: "paid" })));
+  });
 });

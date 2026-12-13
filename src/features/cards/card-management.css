@@ -1,0 +1,29 @@
+.card-limit-field {
+  display: grid;
+  align-content: start;
+  gap: .4rem;
+  min-width: 0;
+}
+
+.card-management-actions {
+  flex-wrap: wrap;
+  margin-block: 1rem;
+}
+
+.card-debit-history ul {
+  list-style: none;
+  padding: 0;
+}
+
+.card-debit-history li {
+  display: grid;
+  grid-template-columns: minmax(8rem, 2fr) repeat(3, minmax(0, 1fr));
+  gap: .5rem;
+  padding: .65rem 0;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 17%, transparent);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 540px) {
+  .card-debit-history li { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}

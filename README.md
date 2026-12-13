@@ -32,6 +32,14 @@ O plano de publicação e reversão está em [`docs/security/issue-28-password-l
 
 Relatórios usa o mesmo componente de listagem de Movimentações, em modo de consulta. O filtro da lista não altera os totais nem o arquivo CSV, que inclui todas as movimentações do resumo.
 
+## Cartões
+
+Em **Cartões → Abrir resumo → Editar cartão**, altere o cadastro, inclusive a validade opcional em mês/ano e o limite de crédito. Digitando `113010`, o limite fica `1.130,10`. Validade física e vencimento da fatura são campos diferentes; alterar o cadastro não recalcula parcelas existentes. Nenhum número real de cartão ou código de segurança é solicitado.
+
+Escolha crédito, débito ou ambos. Cartão só de débito não tem limite de crédito, fechamento nem vencimento de fatura. Uma compra no débito aparece como despesa paga à vista em Movimentações e no histórico do cartão, sem entrar na fatura. Arquivar retira o cartão de novas compras, mas preserva o histórico e permite quitar faturas anteriores. A exclusão exige confirmação e é bloqueada se houver dívida, pagamentos ou registros que afetam o caixa. Apenas cancelamentos sem pagamento e sem vínculo podem ser removidos com segunda confirmação.
+
+Aplique `20261213013247_card_management.sql` antes de publicar o frontend da [issue #30](https://github.com/Alencar1992/FINANCE-HUB/issues/30). Os cadastros existentes começam como crédito. Em caso de reversão do frontend, mantenha a migração, o histórico e as proteções no banco. Verifique o fluxo em ambiente de teste com `npm run quality`.
+
 ## Responsáveis e eliminação de despesas
 
 Em **Eliminar despesas → Gerenciar pessoas**, cadastre nomes individualmente ou em lote e defina o responsável padrão da conta. Em uma lista vazia, o primeiro nome vira padrão. Essa lista é privada. Arquivar remove o nome das novas despesas, mas mantém as dívidas vinculadas. Em **Eu devo**, o credor e o responsável são campos separados. Compras e dívidas antigas sem vínculo podem receber um responsável pela edição em Movimentações.
