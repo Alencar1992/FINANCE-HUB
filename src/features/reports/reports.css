@@ -1,0 +1,15 @@
+.report-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: .75rem;
+  margin-block: 1rem;
+  align-items: end;
+}
+
+.report-filters label { display: grid; gap: .35rem; min-width: 0; font-weight: 650; }
+.report-filters input, .report-filters select, .report-filters button {
+  min-height: 42px; min-width: 0; width: 100%; padding: .45rem .55rem;
+  color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 9px;
+}
+.report-note { margin-block: .5rem 1rem; color: var(--muted); }
+.report-workspace .module-empty > span { display: none; }

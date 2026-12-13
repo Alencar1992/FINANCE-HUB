@@ -21,7 +21,7 @@ vi.mock("../src/lib/supabase", () => ({
     from: table => {
       const query = {};
       let pending = null;
-      for (const name of ["select", "eq", "neq", "in", "is", "gte", "lte", "limit", "order"]) query[name] = () => query;
+      for (const name of ["select", "eq", "neq", "in", "is", "gte", "lte", "limit", "order", "range"]) query[name] = () => query;
       query.upsert = row => { pending = row; database.writes.push({ table, row }); return query; };
       query.maybeSingle = async () => ({ data: pending ? { id: pending.id } : null, error: null });
       query.then = resolve => Promise.resolve({ data: table === "debt_people" ? [{ id: "holder", name: "Pessoa teste", active: true, is_default: true }] : [], count: 0, error: null }).then(resolve);

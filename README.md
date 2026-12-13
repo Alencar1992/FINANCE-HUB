@@ -30,7 +30,9 @@ O plano de publicação e reversão está em [`docs/security/issue-28-password-l
 
 ## Relatórios
 
-Relatórios usa o mesmo componente de listagem de Movimentações, em modo de consulta. O filtro da lista não altera os totais nem o arquivo CSV, que inclui todas as movimentações do resumo.
+Relatórios reaproveita a lista de Movimentações em modo de consulta. Os filtros de período, tipo, status e origem afetam a lista, os totais e a exportação CSV da mesma forma. O realizado depende de uma data de pagamento identificável. Baixas sem data confiável (inclusive compras parceladas sem histórico por parcela) não entram no resultado do período; consulte **Status → Sem data de baixa**. Débitos à vista usam a data da compra, e baixas individuais de streaming e crédito em uma parcela usam a data registrada.
+
+O saldo das dívidas abertas aparece em **A receber/A pagar**, associando-o ao próximo vencimento, sem projetar parcelas futuras por mês. Relatórios não cria lançamentos, não muda o saldo do painel e não mistura o diário de Entregas com o caixa. Uma obrigação espelhada por uma função personalizada não é somada novamente quando há uma movimentação vinculada válida.
 
 ## Movimentações e valores em reais
 

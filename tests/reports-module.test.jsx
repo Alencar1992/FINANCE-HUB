@@ -1,34 +1,38 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ErrorBoundary } from "../src/components/ErrorBoundary";
 import { ReportsModule } from "../src/features/reports/ReportsModule";
+import { fetchReportSources } from "../src/features/reports/report-service";
 
-const rows = [
+vi.mock("../src/features/reports/report-service", () => ({ fetchReportSources: vi.fn() }));
+const sources = { transactions: [
   {
     id: "income-1",
     name: "Salário",
-    cat: "Receita",
-    date: "05 set.",
-    type: "in",
-    value: 5000,
-    status: "Recebido",
+    category: "Receita",
+    transaction_date: "2026-09-05",
+    transaction_type: "income",
+    amount: 5000,
+    status: "received",
   },
   {
     id: "expense-1",
     name: 'Mercado "Central", mês',
-    cat: "Alimentação",
-    date: "06 set.",
-    type: "out",
-    value: 200,
-    status: "Pago",
+    category: "Alimentação",
+    transaction_date: "2026-09-06",
+    transaction_type: "expense",
+    amount: 200,
+    debit_card_id: "card-1",
+    status: "paid",
   },
-];
+] };
 
 describe("Relatórios", () => {
   const startDownload = vi.fn();
 
   beforeEach(() => {
     startDownload.mockClear();
+    fetchReportSources.mockReset().mockResolvedValue(sources);
     vi.stubGlobal("URL", {
       createObjectURL: vi.fn(() => "blob:finance-hub-report"),
       revokeObjectURL: vi.fn(),
@@ -44,29 +48,34 @@ describe("Relatórios", () => {
     vi.unstubAllGlobals();
   });
 
-  it("abre a tela, mostra os lançamentos e não aciona o Error Boundary", () => {
+  it("abre a tela, filtra por período e mantém a baixa sem data fora do caixa", async () => {
     render(
       <ErrorBoundary>
-        <ReportsModule tx={rows} />
+        <ReportsModule ownerId="owner" />
       </ErrorBoundary>,
     );
 
     expect(screen.getByRole("heading", { name: "Relatórios" })).toBeVisible();
-    expect(screen.getByText("Salário")).toBeInTheDocument();
+    expect(await screen.findByText("Salário")).toBeInTheDocument();
     expect(screen.getByText('Mercado "Central", mês')).toBeInTheDocument();
-    expect(screen.getByText("R$ 4.800,00")).toBeInTheDocument();
+    const totals = within(screen.getByRole("region", { name: "Resumo do relatório" }));
+    expect(totals.getByText("-R$ 200,00")).toBeInTheDocument();
     expect(screen.queryAllByRole("button", { name: "Editar movimentação" })).toHaveLength(0);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Despesas" }));
+    fireEvent.change(screen.getByLabelText("Data inicial"), { target: { value: "2026-09-01" } });
     expect(screen.queryByText("Salário")).not.toBeInTheDocument();
     expect(screen.getByText('Mercado "Central", mês')).toBeInTheDocument();
-    expect(screen.getByText("R$ 4.800,00")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "undated" } });
+    expect(screen.getByText("Salário")).toBeVisible();
+    expect(screen.queryByText('Mercado "Central", mês')).not.toBeInTheDocument();
   });
 
   it("exporta o CSV pelo botão da tela", async () => {
+    render(<ReportsModule ownerId="owner" />);
+    await screen.findByText("Salário");
+    fireEvent.change(screen.getByLabelText("Origem"), { target: { value: "debit_card" } });
     vi.useFakeTimers();
-    render(<ReportsModule tx={rows} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Exportar CSV" }));
 
@@ -87,15 +96,35 @@ describe("Relatórios", () => {
       reader.readAsText(csvBlob);
     });
     expect(csv).toContain("Nome,Categoria,Data,Tipo,Valor");
-    expect(csv).toContain('"Salário","Receita","05 set.",in,5000');
-    expect(csv).toContain('"Mercado ""Central"", mês","Alimentação","06 set.",out,200');
+    expect(csv).not.toContain("Salário");
+    expect(csv).toContain('"Mercado ""Central"", mês","Alimentação",2026-09-06,out,200.00');
   });
 
-  it("desabilita o download quando não há movimentações", () => {
-    render(<ReportsModule tx={[]} />);
+  it("desabilita o download quando não há movimentações", async () => {
+    fetchReportSources.mockResolvedValue({});
+    render(<ReportsModule ownerId="owner" />);
 
     expect(screen.getByRole("button", { name: "Exportar CSV" })).toBeDisabled();
-    expect(screen.getByText("Nenhuma movimentação neste filtro.")).toBeInTheDocument();
+    expect(await screen.findByText("Nenhuma movimentação neste filtro.")).toBeInTheDocument();
     expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it("permite tentar novamente sem exportar um relatório incompleto", async () => {
+    fetchReportSources.mockRejectedValueOnce(new Error("falha"));
+    render(<ReportsModule ownerId="owner" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Não foi possível carregar");
+    expect(screen.getByRole("button", { name: "Exportar CSV" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Tentar novamente" }));
+    expect(await screen.findByText("Salário")).toBeVisible();
+  });
+
+  it("não mantém dados da conta anterior enquanto carrega a conta atual", async () => {
+    const { rerender } = render(<ReportsModule ownerId="owner-a" />);
+    expect(await screen.findByText("Salário")).toBeVisible();
+    fetchReportSources.mockImplementationOnce(() => new Promise(() => {}));
+    rerender(<ReportsModule ownerId="owner-b" />);
+    expect(screen.queryByText("Salário")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Exportar CSV" })).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("Carregando relatório");
   });
 });
