@@ -42,6 +42,14 @@ Ao marcar **Dívida retroativa** em um lançamento parcelado, informe o primeiro
 
 Nos campos monetários, digite só os números: `130001` vira `1.300,01`. Também é possível colar um valor brasileiro formatado. Datas, percentuais, quantidades e distâncias não usam a máscara monetária.
 
+## Central de Salário
+
+Em **Pagamento principal**, marque **Pagar no 5º dia útil** para ver a data calculada do mês de São Paulo. A contagem inclui sábados, exclui domingos e feriados nacionais fixos. Informe feriados locais ou móveis em **Feriados locais ou móveis** para que também sejam descontados. As datas extras são por conta e valem apenas nas datas informadas.
+
+O lançamento automático, quando habilitado separadamente, usa essa mesma data. Desmarcar a opção restaura o dia fixo. A configuração não muda adiantamentos nem reescreve lançamentos já registrados. Se não houver cinco dias úteis no mês com as datas informadas, o salário não será lançado automaticamente naquele mês.
+
+Para a [issue #46](https://github.com/Alencar1992/FINANCE-HUB/issues/46), aplique a migration `20261219133229_salary_fifth_business_day.sql` antes de publicar o frontend. A mudança é aditiva e usa o isolamento por proprietário e a proteção contra duplicação existentes. Em caso de reversão do frontend, preserve a migration e o histórico; contas com o modo ativo continuarão seguindo o 5º dia no banco até que a opção seja desativada.
+
 ## Cartões
 
 Em **Cartões → Abrir resumo → Editar cartão**, altere o cadastro, inclusive a validade opcional em mês/ano e o limite de crédito. Digitando `113010`, o limite fica `1.130,10`. Validade física e vencimento da fatura são campos diferentes; alterar o cadastro não recalcula parcelas existentes. Nenhum número real de cartão ou código de segurança é solicitado.

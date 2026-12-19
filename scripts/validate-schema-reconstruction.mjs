@@ -40,16 +40,17 @@ const expectedFiles = [
   '20261212124626_delivery_diary.sql',
   '20261213015440_card_management.sql',
   '20261213113420_retroactive_obligation_schedule.sql',
+  '20261219133229_salary_fifth_business_day.sql',
 ];
 const expected = {
-  migrations: 36,
+  migrations: 37,
   tables: 29,
-  columns: 306,
-  constraints: 163,
+  columns: 308,
+  constraints: 164,
   indexes: 76,
   policies: 57,
   triggers: 30,
-  functions: 25,
+  functions: 26,
 };
 
 const bootstrap = `
@@ -254,6 +255,7 @@ const savingsContribution = await scalar(db, `select contribution from public.in
 if (salaryEvents !== 2 || salaryTransactions !== 1 || savingsTransactions !== 1 || savingsContribution !== 500) {
   throw new Error('Evento, movimentação, reserva e snapshot salarial ficaram inconsistentes.');
 }
+await db.exec(await readFile(new URL('../supabase/tests/issue_46_salary_schedule.sql', import.meta.url), 'utf8'));
 const savingsTransactionResult = await db.query(`
   select transaction_id from public.salary_events where owner_id='${ownerA}' and event_type='salary_savings'
 `);
@@ -309,6 +311,15 @@ const rolledBackTransactions = await scalar(db, `select count(*) from public.tra
 if (rolledBackEvents !== 0 || rolledBackTransactions !== 0) {
   throw new Error('Falha intermediária deixou dados salariais parciais.');
 }
+
+await db.exec(`
+  begin;
+  set local role authenticated;
+  select set_config('request.jwt.claim.sub', '${ownerB}', true);
+  select set_config('request.jwt.claims', '{"sub":"${ownerB}","aal":"aal1","is_anonymous":false}', true);
+`);
+await db.exec(await readFile(new URL('../supabase/tests/issue_46_salary_processing.sql', import.meta.url), 'utf8'));
+await db.exec('rollback;');
 
 // Valida a edição universal: sincronização, repetição, rollback e isolamento.
 const moduleId = '10000000-0000-4000-8000-000000000001';
