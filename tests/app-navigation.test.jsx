@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, expect, it, vi } from "vitest";
 
 const mounted = vi.hoisted(() => ({ element: null }));
-const database = vi.hoisted(() => ({ writes: [] }));
+const database = vi.hoisted(() => ({ writes: [], transactions: [] }));
 vi.mock("react-dom/client", async (importOriginal) => {
   const original = await importOriginal();
   return {
@@ -24,7 +24,7 @@ vi.mock("../src/lib/supabase", () => ({
       for (const name of ["select", "eq", "neq", "in", "is", "gte", "lte", "limit", "order", "range"]) query[name] = () => query;
       query.upsert = row => { pending = row; database.writes.push({ table, row }); return query; };
       query.maybeSingle = async () => ({ data: pending ? { id: pending.id } : null, error: null });
-      query.then = resolve => Promise.resolve({ data: table === "debt_people" ? [{ id: "holder", name: "Pessoa teste", active: true, is_default: true }] : [], count: 0, error: null }).then(resolve);
+      query.then = resolve => Promise.resolve({ data: table === "transactions" ? database.transactions : table === "debt_people" ? [{ id: "holder", name: "Pessoa teste", active: true, is_default: true }] : [], count: 0, error: null }).then(resolve);
       return query;
     },
   },
@@ -32,7 +32,55 @@ vi.mock("../src/lib/supabase", () => ({
 
 import "../src/main";
 
-beforeEach(() => { database.writes.length = 0; });
+beforeEach(() => {
+  database.writes.length = 0;
+  database.transactions = [];
+});
+
+it("abre a Central de Salário pelo atalho do cabeçalho sem salvar configurações", async () => {
+  render(mounted.element);
+  const header = within(screen.getByRole("heading", { level: 1 }).closest("header"));
+  fireEvent.click(header.getByRole("button", { name: "Central de Salário" }));
+  expect(await screen.findByRole("heading", { name: "Central de salário" })).toBeVisible();
+  expect(await screen.findByLabelText("Pagar no 5º dia útil")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+  expect(screen.queryByRole("heading", { name: "Central de salário" })).not.toBeInTheDocument();
+  expect(database.writes).toEqual([]);
+});
+
+it("abre Reserva Alencar e oferece as duas origens do aporte", async () => {
+  render(mounted.element);
+  fireEvent.click(within(screen.getByRole("complementary")).getByRole("button", { name: "Reserva Alencar" }));
+  const add = await screen.findByRole("button", { name: "Adicionar aporte avulso" });
+  fireEvent.click(add);
+  const form = within(screen.getByRole("form", { name: "Aporte avulso" }));
+  expect(form.getByRole("option", { name: "Saiu do meu saldo" })).toBeInTheDocument();
+  expect(form.getByRole("option", { name: "Valor já guardado fora do app" })).toBeInTheDocument();
+  expect(form.getByRole("button", { name: "Registrar aporte" })).toBeDisabled();
+  expect(screen.getByRole("region", { name: "Plano de quitação com Entregas" })).toBeVisible();
+});
+
+it.each([
+  [1200, 300, "100%", "25%", "R$ 900,00"],
+  [200, 400, "50%", "100%", "-R$ 200,00"],
+  [0, 0, "0%", "0%", "R$ 0,00"],
+])("compara %s de receitas e %s de despesas na mesma escala", async (income, expense, incomeBar, expenseBar, balance) => {
+  database.transactions = [
+    { id: "in", name: "Entrada teste", transaction_type: "income", amount: income, transaction_date: "2026-12-11", status: "received" },
+    { id: "out", name: "Saída teste", transaction_type: "expense", amount: expense, transaction_date: "2026-12-12", status: "paid" },
+  ];
+  render(mounted.element);
+  const summary = within(screen.getByRole("region", { name: "Resumo financeiro" }));
+  await waitFor(() => {
+    expect(summary.getByText(income.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }).replace(/\s/g, " "), { selector: "[data-flow='income'] strong" })).toBeVisible();
+    expect(summary.getByText(expense.toLocaleString("pt-BR", { style: "currency", currency: "BRL" }).replace(/\s/g, " "), { selector: "[data-flow='expense'] strong" })).toBeVisible();
+    expect(summary.getByText(balance, { selector: ".summary-balance strong" })).toBeVisible();
+    expect(summary.getByTestId("income-bar")).toHaveStyle({ width: incomeBar });
+    expect(summary.getByTestId("expense-bar")).toHaveStyle({ width: expenseBar });
+  });
+  fireEvent.click(summary.getByRole("button", { name: "Relatório" }));
+  expect(await screen.findByRole("heading", { name: "Relatórios", level: 2 })).toBeInTheDocument();
+});
 
 it("não oferece Calendário no menu compartilhado entre desktop e Mais no celular", async () => {
   render(mounted.element);

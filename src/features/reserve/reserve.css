@@ -1,0 +1,14 @@
+.reserve-page { display: grid; gap: 16px; }
+.reserve-panel { display: grid; gap: 12px; min-width: 0; }
+.reserve-panel :is(h3, p) { margin: 0; }
+.reserve-panel p { color: var(--muted); }
+.reserve-totals, .reserve-period { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 12px; align-items: end; }
+.reserve-totals > div { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.reserve-totals strong { font-size: 20px; font-variant-numeric: tabular-nums; }
+.reserve-form fieldset { display: grid; gap: 12px; border: 1px solid var(--border); border-radius: 12px; min-width: 0; }
+.reserve-panel label { display: grid; gap: 6px; }
+.reserve-panel :is(input, select) { width: 100%; min-width: 0; padding: 9px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.reserve-panel button { justify-self: start; }
+.reserve-list { margin: 0; padding: 0; list-style: none; }
+.reserve-list li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 20px; padding: 10px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.reserve-list small { display: block; margin-top: 4px; color: var(--muted); }

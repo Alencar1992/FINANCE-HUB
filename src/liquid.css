@@ -134,7 +134,11 @@ header{
   main,.sidebar-collapsed main{margin:0;width:100%;padding:10px 10px 0}
   header{top:10px;height:62px;margin-bottom:14px;border-radius:17px;padding:0 13px}
   .hello h1{font-size:16px}.hello p{display:none}.mobile-menu{display:none!important}
-  .head-actions .salary-trigger,.head-actions>.primary,.head-actions>.avatar{display:none!important}
+  .head-actions>.primary,.head-actions>.avatar{display:none!important}
+  .head-actions{flex:none}
+  .head-actions .salary-trigger{width:44px;min-width:44px;height:44px}
+  .hello,.hello>div{min-width:0}
+  .hello h1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .head-actions .icon{width:37px;height:37px}
   .content{padding:0 0 20px!important}
   .balance{min-height:190px!important;padding:21px!important;border-radius:22px!important}

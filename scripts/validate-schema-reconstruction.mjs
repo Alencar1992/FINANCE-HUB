@@ -41,16 +41,17 @@ const expectedFiles = [
   '20261213015440_card_management.sql',
   '20261213113420_retroactive_obligation_schedule.sql',
   '20261219134013_salary_fifth_business_day.sql',
+  '20261219145138_reserve_manual_contributions.sql',
 ];
 const expected = {
-  migrations: 37,
-  tables: 29,
-  columns: 308,
-  constraints: 164,
-  indexes: 76,
-  policies: 57,
-  triggers: 30,
-  functions: 26,
+  migrations: 38,
+  tables: 30,
+  columns: 315,
+  constraints: 170,
+  indexes: 79,
+  policies: 58,
+  triggers: 32,
+  functions: 29,
 };
 
 const bootstrap = `
@@ -151,7 +152,7 @@ const actual = {
   indexes: await scalar(db, `select count(*) from pg_indexes where schemaname='public'`),
   policies: await scalar(db, `select count(*) from pg_policies where schemaname='public'`),
   triggers: await scalar(db, `select count(*) from pg_trigger t join pg_class c on c.oid=t.tgrelid join pg_namespace n on n.oid=c.relnamespace where n.nspname='public' and not t.tgisinternal`),
-  functions: await scalar(db, `select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname in ('public','private','delivery_internal') and p.prokind='f'`),
+  functions: await scalar(db, `select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname in ('public','private','delivery_internal','reserve_internal') and p.prokind='f'`),
 };
 
 const differences = Object.entries(expected)
@@ -440,6 +441,25 @@ await db.exec(cardChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B
 const retroactiveChecks = await readFile(new URL('../supabase/tests/issue_41_retroactive_obligations.sql', import.meta.url), 'utf8');
 await db.exec(retroactiveChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B__', ownerB));
 
+await db.exec(`set role authenticated; select set_config('request.jwt.claim.sub', '${ownerA}', false);
+  select set_config('request.jwt.claims', '{"sub":"${ownerA}","is_anonymous":false}', false);`);
+await db.exec(await readFile(new URL('../supabase/tests/issue_51_reserve.sql', import.meta.url), 'utf8'));
+await db.exec(`select set_config('request.jwt.claim.sub', '${ownerB}', false);
+  select set_config('request.jwt.claims', '{"sub":"${ownerB}","is_anonymous":false}', false);`);
+if (await scalar(db, 'select count(*) from public.reserve_contributions') !== 0) {
+  throw new Error('Aportes da reserva ficaram visíveis para outra conta.');
+}
+await db.exec('reset role;');
+await db.exec('select private.create_weekly_finance_backups();');
+const backedUpReserve = await scalar(db, `select count(*) from public.finance_backups b
+  cross join lateral jsonb_array_elements(b.snapshot->'reserve_contributions') r
+  where b.owner_id = '${ownerA}' and b.backup_date = current_date
+    and (r->>'source' = 'external' or exists (
+      select 1 from jsonb_array_elements(b.snapshot->'transactions') t
+      where t->>'id' = r->>'transaction_id' and t->>'amount' = r->>'amount'
+    ))`);
+if (backedUpReserve !== 2) throw new Error('Backup semanal não preservou os dois aportes e a saída vinculada.');
+
 console.table(actual);
 console.log(`OK: as ${actual.migrations} migrations reconstruíram o catálogo público esperado.`);
 console.log('OK: sessão por senha, isolamento de dados e arquivos e bloqueio de identidades anônimas validados.');
@@ -450,4 +470,5 @@ console.log('OK: diário de entregas isolado por conta, gravado atomicamente e s
 console.log('OK: titular fixo por conta, proteção de gastos legados e isolamento do plano.');
 console.log('OK: cadastro, arquivamento, exclusão protegida e compras no débito validados.');
 console.log('OK: dívidas retroativas sem caixa, com integridade de parcelas e isolamento por conta validadas.');
+console.log('OK: aportes avulsos atômicos, idempotentes, com saída protegida e isolamento por conta.');
 await db.close();
