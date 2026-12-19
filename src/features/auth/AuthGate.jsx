@@ -2,12 +2,25 @@ import { useEffect, useRef, useState } from "react";
 import { ShieldCheck } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 import { APP_URL, authErrorPt } from "./auth-utils";
-import { LiquidBrand } from "../appearance/LiquidBrand";
+import { AnimatedAlencarBrand, LiquidBrand } from "../appearance/LiquidBrand";
+
+// A saved Supabase session is not proof of a password entry in a newly opened tab.
+const TAB_LOGIN_KEY = "finance-hub-tab-login-v1";
+function readTabLogin() {
+  try { return sessionStorage.getItem(TAB_LOGIN_KEY); }
+  catch { return null; }
+}
+function writeTabLogin(userId) {
+  try {
+    if (userId) sessionStorage.setItem(TAB_LOGIN_KEY, userId);
+    else sessionStorage.removeItem(TAB_LOGIN_KEY);
+  } catch { /* No storage: require login again on reload. */ }
+}
 
 function AuthCard({ title, text, error, message, children }) {
   return (
     <div className="onboarding">
-      <div className="onboard-brand"><LiquidBrand /></div>
+      <div className="onboard-brand"><AnimatedAlencarBrand /></div>
       <div className="onboard-card">
         <div className="onboard-icon"><ShieldCheck /></div>
         <h1>{title}</h1>
@@ -24,6 +37,8 @@ export function AuthGate({ renderApp }) {
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState(null);
   const [owner, setOwner] = useState(null);
+  const [verifiedTabUser, setVerifiedTabUser] = useState(readTabLogin);
+  const verifiedTabRef = useRef(verifiedTabUser);
   const [error, setError] = useState("");
   const [mode, setMode] = useState("login");
   const [message, setMessage] = useState("");
@@ -36,12 +51,26 @@ export function AuthGate({ renderApp }) {
   const authBusyRef = useRef(false);
   const recoveryRef = useRef(false);
 
+  function rememberTabLogin(userId) {
+    verifiedTabRef.current = userId;
+    writeTabLogin(userId);
+    setVerifiedTabUser(userId);
+  }
+
   useEffect(() => {
     let active = true;
+    function clearForOtherUser(id) {
+      if (verifiedTabRef.current !== id) {
+        verifiedTabRef.current = null;
+        writeTabLogin(null);
+        setVerifiedTabUser(null);
+      }
+    }
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "PASSWORD_RECOVERY") {
         active = false;
         recoveryRef.current = true;
+        clearForOtherUser(null);
         setOwner(null);
         setProfileError(false);
         setUser(session?.user || null);
@@ -49,6 +78,7 @@ export function AuthGate({ renderApp }) {
         setLoading(false);
       } else if (event === "SIGNED_IN" && session?.user && !recoveryRef.current) {
         active = false;
+        clearForOtherUser(session.user.id);
         setUser(previous => previous?.id === session.user.id
           && previous.is_anonymous === session.user.is_anonymous ? previous : session.user);
         setProfileError(false);
@@ -56,6 +86,7 @@ export function AuthGate({ renderApp }) {
       } else if (event === "SIGNED_OUT") {
         active = false;
         recoveryRef.current = false;
+        clearForOtherUser(null);
         setUser(null);
         setOwner(null);
         setProfileError(false);
@@ -72,9 +103,13 @@ export function AuthGate({ renderApp }) {
         const { data: { session }, error: sessionError } = await supabase.auth.getSession();
         if (!active || recoveryRef.current) return;
         if (sessionError) throw sessionError;
+        clearForOtherUser(session?.user?.id ?? null);
         setUser(session?.user ?? null);
       } catch {
-        if (active && !recoveryRef.current) setError("Não foi possível consultar sua sessão. Tente entrar novamente.");
+        if (active && !recoveryRef.current) {
+          clearForOtherUser(null);
+          setError("Não foi possível consultar sua sessão. Tente entrar novamente.");
+        }
       } finally {
         if (active && !recoveryRef.current) setLoading(false);
       }
@@ -83,7 +118,7 @@ export function AuthGate({ renderApp }) {
   }, []);
 
   useEffect(() => {
-    if (!user || user.is_anonymous || passwordRecovery || recoveryRef.current) return;
+    if (!user || user.is_anonymous || verifiedTabUser !== user.id || passwordRecovery || recoveryRef.current) return;
     let active = true;
     const id = user.id;
     const getOwner = () => supabase.from("owners").select("*").eq("id", id).maybeSingle();
@@ -108,7 +143,7 @@ export function AuthGate({ renderApp }) {
       if (active && !recoveryRef.current) setProfileError(true);
     });
     return () => { active = false; };
-  }, [user, passwordRecovery]);
+  }, [user, verifiedTabUser, passwordRecovery]);
 
   async function register(event) {
     event.preventDefault();
@@ -128,6 +163,7 @@ export function AuthGate({ renderApp }) {
       setMode("login");
       return;
     }
+    rememberTabLogin(data.user.id);
     setUser(data.user);
   }
 
@@ -183,6 +219,7 @@ export function AuthGate({ renderApp }) {
       setError("E-mail ou senha inválidos, ou e-mail ainda não confirmado.");
       return;
     }
+    rememberTabLogin(data.user.id);
     setUser(data.user);
   }
 
@@ -284,8 +321,8 @@ export function AuthGate({ renderApp }) {
       </AuthCard>
     );
   }
-  if (user && owner?.id === user.id) return renderApp(owner);
-  if (user) {
+  if (user && verifiedTabUser === user.id && owner?.id === user.id) return renderApp(owner);
+  if (user && verifiedTabUser === user.id) {
     if (profileError) return (
       <AuthCard title="Não foi possível abrir seu perfil" text="Seus dados não foram alterados. Atualize a página para tentar novamente.">
         <button className="primary submit" onClick={() => location.reload()}>Tentar novamente</button>
@@ -297,7 +334,7 @@ export function AuthGate({ renderApp }) {
 
   return (
     <div className="onboarding">
-      <div className="onboard-brand"><LiquidBrand /></div>
+      <div className="onboard-brand"><AnimatedAlencarBrand /></div>
       <div className="onboard-card">
         <div className="onboard-icon"><ShieldCheck /></div>
         <h1>{mode === "login" ? "Acesse seu Finance Hub" : mode === "forgot" ? "Redefina sua senha" : "Crie sua conta segura"}</h1>
