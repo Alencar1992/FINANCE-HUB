@@ -93,6 +93,7 @@ import { isPendingObligation, obligationPaymentAmount } from "./features/movemen
 import { getRetroactiveObligation, obligationInstallmentAmount } from "./features/movements/obligation-schedule";
 import { ReportsModule } from "./features/reports/ReportsModule";
 import { SalaryPaymentSchedule } from "./features/salary/SalaryPaymentSchedule";
+import { FinancialSummary } from "./features/dashboard/FinancialSummary";
 import { downloadBlob as exportDownload } from "./lib/download";
 import {
   calculateCardPayment,
@@ -418,7 +419,7 @@ function FinanceApp({ owner }) {
             </div>
           </div>
           <div className="head-actions">
-            <button className="salary-trigger" onClick={()=>setModal("salary")}><Banknote/><span><strong>Salário</strong><small>Pagamento, adiantamento e reserva</small></span></button>
+            <button type="button" className="salary-trigger" aria-label="Central de Salário" title="Central de Salário" onClick={()=>setModal("salary")}><Banknote/><span><strong>Salário</strong><small>Pagamento, adiantamento e reserva</small></span></button>
             <button
               className="icon theme-toggle"
               onClick={() => setDark((value) => !value)}
@@ -776,37 +777,7 @@ function Dashboard({ owner, setPage, notify, tx }) {
             </div>
           )}
         </div>
-        <div className="panel categories">
-          <div className="panel-title">
-            <h2>Resumo financeiro</h2>
-            <button onClick={() => setPage("Relatórios")}>Relatório</button>
-          </div>
-          <div className="cat-body">
-            <div
-              className="donut"
-              style={!tx.length ? { background: "var(--border)" } : {}}
-            >
-              <span>
-                <small>Saídas</small>
-                {money(expense)}
-              </span>
-            </div>
-            <ul>
-              <li>
-                <i style={{ background: "#19b9a4" }} />
-                Receitas<b>{money(income)}</b>
-              </li>
-              <li>
-                <i style={{ background: "#ff5e6c" }} />
-                Despesas<b>{money(expense)}</b>
-              </li>
-              <li>
-                <i style={{ background: "#6c4cff" }} />
-                Saldo<b>{money(balance)}</b>
-              </li>
-            </ul>
-          </div>
-        </div>
+        <FinancialSummary cashflow={cashflow} onOpenReports={() => setPage("Relatórios")} />
       </section>
     </>
   );
