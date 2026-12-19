@@ -50,6 +50,16 @@ O lançamento automático, quando habilitado separadamente, usa essa mesma data.
 
 Para a [issue #46](https://github.com/Alencar1992/FINANCE-HUB/issues/46), verifique se a migration `20261219134013_salary_fifth_business_day.sql` está registrada no Supabase antes de publicar o frontend. A mudança é aditiva e usa o isolamento por proprietário e a proteção contra duplicação existentes. Em caso de reversão do frontend, preserve a migration e o histórico; contas com o modo ativo continuarão seguindo o 5º dia no banco até que a opção seja desativada.
 
+## Reserva Alencar
+
+A tela **Reserva Alencar** substitui Investimentos no menu, sem remover os investimentos nem seu histórico. O total soma a posição da **Reserva de Poupança** aos aportes avulsos. A rotina salarial continua respeitando a porcentagem ou valor configurado; os aportes automáticos aparecem no histórico, sem ser somados novamente. A carteira de investimentos permanece em uma seção separada, sem projeções ou consultas de SELIC/CDI.
+
+Em **Adicionar aporte avulso**, escolha **Saiu do meu saldo** para registrar também uma saída, ou **Valor já guardado fora do app** para não alterar o caixa. A operação é atômica e protegida contra reenvio. A saída vinculada ao aporte não pode ser editada ou excluída isoladamente em Movimentações.
+
+O **Plano de quitação com Entregas** usa o líquido da semana ou mês e dívidas a pagar do titular definido em **Eliminar despesas**. Começa pelos menores saldos, respeita o limite disponível, não confunde dinheiro a receber com dívidas e não sugere aplicação se o custo do combustível estiver incompleto. É somente simulação, sem IA externa, pagamentos, baixas, movimentações ou uso da reserva.
+
+Para publicar a [issue #51](https://github.com/Alencar1992/FINANCE-HUB/issues/51), aplicar e conferir a migração `reserve_manual_contributions` antes do frontend. Em caso de reversão do frontend, preservar a migração e os registros financeiros.
+
 ## Cartões
 
 Em **Cartões → Abrir resumo → Editar cartão**, altere o cadastro, inclusive a validade opcional em mês/ano e o limite de crédito. Digitando `113010`, o limite fica `1.130,10`. Validade física e vencimento da fatura são campos diferentes; alterar o cadastro não recalcula parcelas existentes. Nenhum número real de cartão ou código de segurança é solicitado.

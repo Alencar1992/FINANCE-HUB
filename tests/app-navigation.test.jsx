@@ -48,6 +48,18 @@ it("abre a Central de Salário pelo atalho do cabeçalho sem salvar configuraç�
   expect(database.writes).toEqual([]);
 });
 
+it("abre Reserva Alencar e oferece as duas origens do aporte", async () => {
+  render(mounted.element);
+  fireEvent.click(within(screen.getByRole("complementary")).getByRole("button", { name: "Reserva Alencar" }));
+  const add = await screen.findByRole("button", { name: "Adicionar aporte avulso" });
+  fireEvent.click(add);
+  const form = within(screen.getByRole("form", { name: "Aporte avulso" }));
+  expect(form.getByRole("option", { name: "Saiu do meu saldo" })).toBeInTheDocument();
+  expect(form.getByRole("option", { name: "Valor já guardado fora do app" })).toBeInTheDocument();
+  expect(form.getByRole("button", { name: "Registrar aporte" })).toBeDisabled();
+  expect(screen.getByRole("region", { name: "Plano de quitação com Entregas" })).toBeVisible();
+});
+
 it.each([
   [1200, 300, "100%", "25%", "R$ 900,00"],
   [200, 400, "50%", "100%", "-R$ 200,00"],
