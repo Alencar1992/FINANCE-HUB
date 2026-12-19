@@ -59,7 +59,7 @@ import "./liquid.css";
 import "./bank-cards.css";
 import "./features/cards/card-management.css";
 import "./features/appearance/liquid-production.css";
-import { LiquidBrand, SignatureSweep } from "./features/appearance/LiquidBrand";
+import { LiquidBrand } from "./features/appearance/LiquidBrand";
 import { CashFlowChart, LiquidShortcuts } from "./features/dashboard/LiquidDashboard";
 import { supabase } from "./lib/supabase";
 import ExpenseElimination from "./ExpenseElimination";
@@ -1707,4 +1707,4 @@ function AppDialog({ dialog, onAnswer }) {
   </div>;
 }
 
-createRoot(document.getElementById("root")).render(<ErrorBoundary><SignatureSweep><AuthGate renderApp={(owner) => <DebtPeopleProvider key={owner.id} ownerId={owner.id}><FinanceApp owner={owner} /></DebtPeopleProvider>} /></SignatureSweep></ErrorBoundary>);
+createRoot(document.getElementById("root")).render(<ErrorBoundary><AuthGate renderApp={(owner) => <DebtPeopleProvider key={owner.id} ownerId={owner.id}><FinanceApp owner={owner} /></DebtPeopleProvider>} /></ErrorBoundary>);

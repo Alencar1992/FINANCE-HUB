@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 export function LiquidBrand({ appName = "Finance Hub", onClick }) {
   const mark = <>
@@ -11,34 +11,17 @@ export function LiquidBrand({ appName = "Finance Hub", onClick }) {
     : <div className="liquid-brand">{mark}</div>;
 }
 
-export function SignatureSweep({ children }) {
-  const [opening, setOpening] = useState(
-    () => window.matchMedia?.("(prefers-reduced-motion: no-preference)")?.matches ?? false,
-  );
-  useEffect(() => {
-    if (!opening) return;
-    const skip = (event) => { if (event.key === "Escape") setOpening(false); };
-    const preference = window.matchMedia?.("(prefers-reduced-motion: reduce)");
-    const respectPreference = (event) => { if (event.matches) setOpening(false); };
-    const timer = window.setTimeout(() => setOpening(false), 1690);
-    window.addEventListener("keydown", skip);
-    preference?.addEventListener?.("change", respectPreference);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("keydown", skip);
-      preference?.removeEventListener?.("change", respectPreference);
-    };
-  }, [opening]);
-
-  return <>
-    <div inert={opening || undefined}>{children}</div>
-    {opening && <div className="signature-opening">
-      <div className="signature-art" role="img" aria-label="Logo Alencar, A azul e L branco">
-        <i className="signature-sprite signature-symbol" />
-        <i className="signature-sprite signature-name" />
-        <i className="signature-scan" />
-      </div>
-      <button type="button" onClick={() => setOpening(false)}>Pular abertura</button>
-    </div>}
-  </>;
+// Reuse the approved artwork and sweep within the login screen, never above it.
+export function AnimatedAlencarBrand() {
+  const [replay, setReplay] = useState(0);
+  return <button type="button" className="login-brand-button"
+    aria-label="Reproduzir animação da logo Alencar"
+    title="Reproduzir animação"
+    onClick={() => setReplay(value => value + 1)}>
+    <span className="signature-art" key={replay} aria-hidden="true">
+      <i className="signature-sprite signature-symbol" />
+      <i className="signature-sprite signature-name" />
+      <i className="signature-scan" />
+    </span>
+  </button>;
 }
