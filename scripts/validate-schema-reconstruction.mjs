@@ -41,7 +41,7 @@ const expectedFiles = [
   '20261213015440_card_management.sql',
   '20261213113420_retroactive_obligation_schedule.sql',
   '20261219134013_salary_fifth_business_day.sql',
-  '20261219144239_reserve_manual_contributions.sql',
+  '20261219145138_reserve_manual_contributions.sql',
 ];
 const expected = {
   migrations: 38,
