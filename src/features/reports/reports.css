@@ -12,4 +12,5 @@
   color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 9px;
 }
 .report-note { margin-block: .5rem 1rem; color: var(--muted); }
+.report-workspace .report-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); }
 .report-workspace .module-empty > span { display: none; }

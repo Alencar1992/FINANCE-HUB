@@ -27,6 +27,7 @@ export function MovementList({
   showOrigin = debtFilters,
   title = "Movimentações",
   description = "Acompanhe todas as entradas e saídas.",
+  emptyText = "Nenhuma movimentação neste filtro.",
 }) {
   const [filter, setFilter] = useState("all");
   const shown = !showFilters || filter === "all" ? rows : rows.filter(row => (debtFilters ? (row.obligationDirection ?? row.type) : row.type) === filter);
@@ -87,7 +88,7 @@ export function MovementList({
           </div>
         ))}
         {!shown.length ? (
-          <EmptyState text="Nenhuma movimentação neste filtro." />
+          <EmptyState text={emptyText} />
         ) : null}
       </div>
     </div>
