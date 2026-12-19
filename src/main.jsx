@@ -17,7 +17,6 @@ import {
   Eye,
   TrendingUp,
   TrendingDown,
-  WalletCards,
   Clock3,
   AlertTriangle,
   Wifi,
@@ -27,8 +26,6 @@ import {
   Check,
   ChevronRight,
   Menu,
-  PanelLeftClose,
-  PanelLeftOpen,
   X,
   MoreHorizontal,
   Sun,
@@ -61,7 +58,9 @@ import "./premium.css";
 import "./liquid.css";
 import "./bank-cards.css";
 import "./features/cards/card-management.css";
-import "./finance-orbit.css";
+import "./features/appearance/liquid-production.css";
+import { LiquidBrand, SignatureSweep } from "./features/appearance/LiquidBrand";
+import { CashFlowChart, LiquidShortcuts } from "./features/dashboard/LiquidDashboard";
 import { supabase } from "./lib/supabase";
 import ExpenseElimination from "./ExpenseElimination";
 import { DebtPeopleProvider, DebtPersonField, useDebtPeople } from "./features/debts/DebtPeople";
@@ -142,8 +141,7 @@ function FinanceApp({ owner }) {
   const [debtorContacts, setDebtorContacts] = useState([]);
   const [page, setPage] = useState("Início"),
     [menu, setMenu] = useState(false),
-    [sidebarCollapsed, setSidebarCollapsed] = useState(()=>localStorage.getItem("finance-sidebar-collapsed")==="true"),
-    [dark, setDark] = useState(() => localStorage.getItem("finance-theme") === "dark"),
+    [dark, setDark] = useState(() => localStorage.getItem("finance-theme-liquid") !== "light"),
     [modal, setModal] = useState(null),
     [creatingMovement, setCreatingMovement] = useState(false),
     [toast, setToast] = useState(""),
@@ -172,7 +170,7 @@ function FinanceApp({ owner }) {
     setAppDialog(null);
   };
   useEffect(() => {
-    localStorage.setItem("finance-theme", dark ? "dark" : "light");
+    localStorage.setItem("finance-theme-liquid", dark ? "dark" : "light");
     document.documentElement.style.colorScheme = dark ? "dark" : "light";
   }, [dark]);
   useEffect(() => {
@@ -225,6 +223,7 @@ function FinanceApp({ owner }) {
               status: currentInstallment>=x.installment_count&&x.is_installment?"Última parcela":({pending:"Pendente",paid:"Pago",received:"Recebido",overdue:"Vencido",cancelled:"Cancelado"}[x.status]),
               rawStatus:x.status,
               rawDate:x.transaction_date,
+              effectiveMonth:Number.isNaN(effectiveDate.getTime()) ? undefined : effectiveDate.getFullYear() + "-" + String(effectiveDate.getMonth() + 1).padStart(2, "0"),
               totalValue:Number(x.total_amount||x.amount),
               classificationSource:x.classification_source,
               classificationConfidence:Number(x.classification_confidence||0),
@@ -350,30 +349,22 @@ function FinanceApp({ owner }) {
     );
     return true;
   }
+  const appName = profile.app_name || "Finance Hub";
+  const openPage = (name) => { setPage(name); setMenu(false); setProfileMenu(false); };
+  const topItems = new Set(["Início", "Movimentações", "Cartões", "Me devem", "Eu devo", "Relatórios", "Reserva Alencar", "Entregas"]);
+  const accent = profile.app_color && profile.app_color.toLowerCase() !== "#6445ed" ? profile.app_color : "#319cff";
   return (
-    <div className={`${dark ? "app dark" : "app"}${sidebarCollapsed ? " sidebar-collapsed" : ""}`} style={{"--violet":profile.app_color||"#6445ED","--user-bg":profile.background_color||"#F6F8FC"}}>
-      <aside className={menu ? "sidebar open" : "sidebar"}>
-        <div className="brand">
-          <span>
-            <WalletCards />
-          </span>
-          {profile.app_name||"Finance Hub"}
-        </div>
-        <button className="close" onClick={() => setMenu(false)}>
-          <X />
-        </button>
-        <button className="sidebar-toggle" title={sidebarCollapsed?"Mostrar menu lateral":"Ocultar menu lateral"} aria-label={sidebarCollapsed?"Mostrar menu lateral":"Ocultar menu lateral"} onClick={()=>setSidebarCollapsed(value=>{localStorage.setItem("finance-sidebar-collapsed",String(!value));return !value})}>
-          {sidebarCollapsed?<PanelLeftOpen/>:<PanelLeftClose/>}<span>{sidebarCollapsed?"Mostrar menu":"Ocultar menu"}</span>
-        </button>
+    <div className={dark ? "app liquid-production dark" : "app liquid-production"} style={{ "--violet": accent, "--user-bg": profile.background_color || "#f6f8fc" }}>
+      <aside hidden={!menu} id="liquid-module-menu" className={menu ? "sidebar open" : "sidebar"} aria-label="Todos os módulos">
+        <LiquidBrand appName={appName} onClick={() => openPage("Início")} />
+        <button type="button" className="close" aria-label="Fechar menu" onClick={() => setMenu(false)}><X /></button>
         <nav>
           {visibleNav.map(([n, I, label]) => (
             <button
               key={n}
               className={page === n ? "active" : ""}
-              onClick={() => {
-                setPage(n);
-                setMenu(false);
-              }}
+              aria-current={page === n ? "page" : undefined}
+              onClick={() => openPage(n)}
             >
               <I />
               <span>{label||n}</span>
@@ -394,29 +385,12 @@ function FinanceApp({ owner }) {
         {visibleNav.slice(0,2).map(([n,I,label])=><button key={n} className={page===n?"active":""} onClick={()=>setPage(n)}><I/><span>{label||n}</span></button>)}
         <button className="mobile-bottom-add" onClick={openNewMovement} aria-label="Nova movimentação"><Plus/></button>
         {visibleNav.slice(2,3).map(([n,I,label])=><button key={n} className={page===n?"active":""} onClick={()=>setPage(n)}><I/><span>{label||n}</span></button>)}
-        <button onClick={()=>setMenu(true)}><Menu/><span>Mais</span></button>
+        <button onClick={() => setMenu(true)} aria-expanded={menu} aria-controls="liquid-module-menu"><Menu/><span>Mais</span></button>
       </nav>
       <main>
-        <header>
-          <div className="hello">
-            <button className="mobile-menu" onClick={() => setMenu(true)}>
-              <Menu />
-            </button>
-            <div>
-              <h1>
-                {page === "Início"
-                  ? `Olá, ${owner.name.split(" ")[0]} 👋`
-                  : page.startsWith("module:")
-                    ? customModules.find(m=>`module:${m.id}`===page)?.name||"Função"
-                    : page}
-              </h1>
-              <p>
-                {page === "Início"
-                  ? "Sua vida financeira em um só lugar."
-                  : "Gerencie tudo de forma simples e rápida."}
-              </p>
-            </div>
-          </div>
+        <header className="liquid-header">
+          <div className="liquid-header-row">
+            <LiquidBrand appName={appName} onClick={() => openPage("Início")} />
           <div className="head-actions">
             <button type="button" className="salary-trigger" aria-label="Central de Salário" title="Central de Salário" onClick={()=>setModal("salary")}><Banknote/><span><strong>Salário</strong><small>Pagamento, adiantamento e reserva</small></span></button>
             <button
@@ -441,13 +415,27 @@ function FinanceApp({ owner }) {
             </button>
             <span className="avatar">{avatarUrl?<img src={avatarUrl} alt="Foto do perfil"/>:initials(owner.name)}</span>
           </div>
+          </div>
+          <nav className="liquid-top-nav" aria-label="Menu superior">
+            {visibleNav.filter(([name]) => topItems.has(name)).map(([name, Icon, label]) =>
+              <button key={name} type="button" aria-current={page === name ? "page" : undefined} onClick={() => openPage(name)}>
+                <Icon aria-hidden="true" /><span>{label || name}</span>
+              </button>
+            )}
+            <button type="button" aria-expanded={menu} aria-controls="liquid-module-menu" onClick={() => setMenu(!menu)}>
+              <Menu aria-hidden="true" /><span>Mais</span>
+            </button>
+          </nav>
+          <div className="hello liquid-page-heading">
+            <h1>{page === "Início" ? `Olá, ${owner.name.split(" ")[0]}`
+              : page.startsWith("module:") ? customModules.find(m => `module:${m.id}` === page)?.name || "Função" : page}</h1>
+          </div>
         </header>
         <div className="content">
           {page === "Início" ? (
             <Dashboard
               owner={owner}
               setPage={setPage}
-              notify={notify}
               tx={tx}
             />
           ) : page === "Movimentações" ? (
@@ -616,25 +604,20 @@ function Notifications({ owner, setPage }) {
     </div>
   );
 }
-function Dashboard({ owner, setPage, notify, tx }) {
+function Dashboard({ owner, setPage, tx }) {
+  const [overview, setOverview] = useState("flow");
   const [obligations, setObligations] = useState([]),
-    [cards, setCards] = useState([]),
     [cardPurchases, setCardPurchases] = useState([]),
     [subscriptions, setSubscriptions] = useState([]);
   useEffect(() => {
     (async () => {
-      const [{ data: o }, { data: c }, { data: p }, { data: s }] = await Promise.all([
+      const [{ data: o }, { data: p }, { data: s }] = await Promise.all([
         supabase
           .from("obligations")
           .select("*")
           .eq("owner_id", owner.id)
           .in("status", ["open", "overdue"])
           .order("next_due_date"),
-        supabase
-          .from("cards")
-          .select("*")
-          .eq("owner_id", owner.id)
-          .eq("active", true),
         supabase
           .from("card_purchases")
           .select("*")
@@ -647,14 +630,11 @@ function Dashboard({ owner, setPage, notify, tx }) {
           .eq("active", true),
       ]);
       setObligations(o || []);
-      setCards(c || []);
       setCardPurchases(p || []);
       setSubscriptions(s || []);
     })();
   }, [owner.id]);
   const cashflow = summarizeCashflow(tx),
-    income = cashflow.income,
-    expense = cashflow.expense,
     receivable = obligations
       .filter((x) => x.direction === "receivable")
       .reduce((a, x) => a + Number(x.remaining_amount), 0),
@@ -668,39 +648,53 @@ function Dashboard({ owner, setPage, notify, tx }) {
     subscriptionsDue = subscriptions.reduce((a, x) => a + Number(x.amount || 0), 0),
     payable = payableObligations + currentCardInstallments + subscriptionsDue,
     balance = cashflow.balance;
+  const recent = (
+        <div className="panel payments">
+          <div className="panel-title">
+            <h2>Últimas movimentações</h2>
+            <button onClick={() => setPage("Movimentações")}>Ver todas</button>
+          </div>
+          {tx.slice(0, 4).map((x) => (
+            <div className="pay" key={x.id}>
+              <i>{x.type === "in" ? <TrendingUp /> : <TrendingDown />}</i>
+              <div>
+                <strong>{x.name}</strong>
+                <span>
+                  {x.cat} · {x.date}
+                </span>
+              </div>
+              <b className={x.type === "in" ? "pos" : "neg"}>
+                {money(x.value)}
+              </b>
+            </div>
+          ))}
+          {!tx.length && (
+            <div className="real-empty">
+              <FileText />
+              <strong>Nenhuma movimentação</strong>
+              <span>Use “Nova movimentação” para começar.</span>
+            </div>
+          )}
+        </div>
+  );
   return (
     <>
-      <section className="balance-row">
+      <section className="liquid-dash-hero">
         <div className="balance">
-          <div>
-            <span>
-              Saldo atual <Eye />
-            </span>
-            <strong>{money(balance)}</strong>
-            <small>
-              <TrendingUp /> Dados reais <em>das movimentações cadastradas</em>
-            </small>
-          </div>
-          <WalletCards />
+          <div><span>Saldo disponível</span><strong>{money(balance)}</strong></div>
         </div>
+        <LiquidShortcuts ownerId={owner.id} onNavigate={setPage} />
       </section>
-      <section className="main-grid">
-        <div className="panel chart">
-          <div className="panel-title">
-            <div>
-              <h2>Visão financeira</h2>
-              <p>Seu mês em uma leitura circular e interativa.</p>
-            </div>
-          </div>
-          <FinancialOrbit
-            income={income}
-            expense={expense}
-            balance={balance}
-            receivable={receivable}
-            payable={payable}
-            setPage={setPage}
-          />
-        </div>
+      <div className="liquid-commitments">
+        <button type="button" onClick={() => setPage("Eu devo")}><span>A pagar</span><strong>{money(payable)}</strong></button>
+        <button type="button" onClick={() => setPage("Me devem")}><span>A receber</span><strong>{money(receivable)}</strong></button>
+      </div>
+      <div className="liquid-view-switch" role="group" aria-label="Visão geral">
+        <button type="button" aria-pressed={overview === "flow"} onClick={() => setOverview("flow")}>Fluxo de caixa</button>
+        <button type="button" aria-pressed={overview === "activity"} onClick={() => setOverview("activity")}>Movimentações</button>
+      </div>
+      <section className="main-grid liquid-dash-grid">
+        {overview === "flow" ? <CashFlowChart transactions={tx} /> : recent}
         <div className="panel pending">
           <div className="panel-title">
             <h2>Pendências importantes</h2>
@@ -751,33 +745,7 @@ function Dashboard({ owner, setPage, notify, tx }) {
         </div>
       </section>
       <section className="lower-grid">
-        <div className="panel payments">
-          <div className="panel-title">
-            <h2>Últimas movimentações</h2>
-            <button onClick={() => setPage("Movimentações")}>Ver todas</button>
-          </div>
-          {tx.slice(0, 4).map((x) => (
-            <div className="pay" key={x.id}>
-              <i>{x.type === "in" ? <TrendingUp /> : <TrendingDown />}</i>
-              <div>
-                <strong>{x.name}</strong>
-                <span>
-                  {x.cat} · {x.date}
-                </span>
-              </div>
-              <b className={x.type === "in" ? "pos" : "neg"}>
-                {money(x.value)}
-              </b>
-            </div>
-          ))}
-          {!tx.length && (
-            <div className="real-empty">
-              <FileText />
-              <strong>Nenhuma movimentação</strong>
-              <span>Use “Nova movimentação” para começar.</span>
-            </div>
-          )}
-        </div>
+        {overview === "flow" && recent}
         <FinancialSummary cashflow={cashflow} onOpenReports={() => setPage("Relatórios")} />
       </section>
     </>
@@ -801,53 +769,6 @@ function SavedInvestments({owner,notify}){
     <div className="investment-grid">{items.map(item=>{const current=Number(item.current_amount),initial=Number(item.initial_amount),change=initial?(current/initial-1)*100:0;return <article className="investment-card" key={item.id}><div className="investment-card-head"><span><PiggyBank/></span><div><small>{item.bank_name}</small><h3>{item.name}</h3><p>{item.investment_type}</p></div></div><div className="investment-values"><span><small>Aplicado</small><strong>{money(initial)}</strong></span><span><small>Posição atual</small><strong>{money(current)}</strong></span><span className={change>=0?"positive":"negative"}><small>Evolução</small><strong>{change.toFixed(2)}%</strong></span></div><button onClick={()=>openPosition(item)}>Registrar posição mensal</button></article>})}{!items.length&&<EmptyState text="Nenhum investimento cadastrado."/>}</div>
     {position&&<Modal title="Registrar posição mensal" close={()=>setPosition(null)}><form className="form" onSubmit={savePosition}><p className="modal-context">Informe o saldo atual mostrado pelo banco para acompanhar a evolução real de {position.name}.</p><label>Valor atual<MoneyInput value={positionValue} onValueChange={setPositionValue} placeholder="0,00" required/></label><button className="primary submit">Atualizar evolução</button></form></Modal>}
   </details>
-}
-
-function FinancialOrbit({ income, expense, balance, receivable, payable, setPage }) {
-  const total = Math.max(income + expense, 1);
-  const incomeAngle = Math.round((income / total) * 360);
-  const actions = [
-    [TrendingUp, "Entradas", income, "Movimentações", "income"],
-    [UserRound, "A receber", receivable, "Me devem", "receivable"],
-    [CreditCard, "A pagar", payable, "Eu devo", "payable"],
-    [TrendingDown, "Saídas", expense, "Movimentações", "expense"],
-  ];
-  return (
-    <div className="finance-orbit-shell">
-      <div className="finance-orbit" style={{ "--income-angle": `${incomeAngle}deg` }}>
-        <div className="orbit-ticks" aria-hidden="true" />
-        <div className="orbit-ring" aria-hidden="true" />
-        <div className="orbit-center">
-          <small>Saldo disponível</small>
-          <strong className={balance < 0 ? "negative" : ""}>{money(balance)}</strong>
-          <span>Visão consolidada do mês</span>
-        </div>
-        {actions.map(([Icon, label, value, destination, position]) => (
-          <button
-            type="button"
-            className={`orbit-action orbit-${position}`}
-            onClick={() => setPage(destination)}
-            aria-label={`Abrir ${label}: ${money(value)}`}
-            key={label}
-          >
-            <Icon />
-            <span>{label}</span>
-            <b>{money(value)}</b>
-          </button>
-        ))}
-      </div>
-      <div className="orbit-overview">
-        <div>
-          <span>Composição do mês</span>
-          <strong>{incomeAngle}% entradas</strong>
-        </div>
-        <div className="orbit-legend">
-          <span><i className="income" />Entradas <b>{money(income)}</b></span>
-          <span><i className="expense" />Saídas <b>{money(expense)}</b></span>
-        </div>
-      </div>
-    </div>
-  );
 }
 
 function DebtPage({ notify }) {
@@ -1660,7 +1581,7 @@ function DataExportPanel({owner,notify}){
 }
 
 function SettingsModule({ owner, modules, reloadModules, onUpdate, dark, setDark, notify, ask, openBuilder }) {
-  const [section,setSection]=useState("profile"),[name, setName] = useState(owner.name),[appName,setAppName]=useState(owner.app_name||"Finance Hub"),[appColor,setAppColor]=useState(owner.app_color||"#6445ED"),[backgroundColor,setBackgroundColor]=useState(owner.background_color||"#F6F8FC"),[streamingEnabled,setStreamingEnabled]=useState(Boolean(owner.streaming_enabled)),[expensePlanEnabled,setExpensePlanEnabled]=useState(owner.expense_plan_enabled!==false),[closureMode,setClosureMode]=useState(owner.monthly_closure_mode||"manual"),[closureDestination,setClosureDestination]=useState(owner.closure_destination||"local"),[destinationOpen,setDestinationOpen]=useState(false),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[showPassword,setShowPassword]=useState(false),[savingPassword,setSavingPassword]=useState(false),[assetBusy,setAssetBusy]=useState("");
+  const [section,setSection]=useState("profile"),[name, setName] = useState(owner.name),[appName,setAppName]=useState(owner.app_name||"Finance Hub"),[appColor,setAppColor]=useState(owner.app_color && owner.app_color.toLowerCase() !== "#6445ed" ? owner.app_color : "#319cff"),[backgroundColor,setBackgroundColor]=useState(owner.background_color||"#F6F8FC"),[streamingEnabled,setStreamingEnabled]=useState(Boolean(owner.streaming_enabled)),[expensePlanEnabled,setExpensePlanEnabled]=useState(owner.expense_plan_enabled!==false),[closureMode,setClosureMode]=useState(owner.monthly_closure_mode||"manual"),[closureDestination,setClosureDestination]=useState(owner.closure_destination||"local"),[destinationOpen,setDestinationOpen]=useState(false),[email,setEmail]=useState(""),[password,setPassword]=useState(""),[showPassword,setShowPassword]=useState(false),[savingPassword,setSavingPassword]=useState(false),[assetBusy,setAssetBusy]=useState("");
   useEffect(()=>{supabase.auth.getUser().then(({data})=>setEmail(data.user?.email||""))},[]);
   useEffect(()=>{const layout=document.querySelector(".settings-layout");if(layout){layout.dataset.section=section;layout.firstElementChild?.classList.add("profile-appearance-panel")}},[section]);
   async function save(e) {
@@ -1786,4 +1707,4 @@ function AppDialog({ dialog, onAnswer }) {
   </div>;
 }
 
-createRoot(document.getElementById("root")).render(<ErrorBoundary><AuthGate renderApp={(owner) => <DebtPeopleProvider key={owner.id} ownerId={owner.id}><FinanceApp owner={owner} /></DebtPeopleProvider>} /></ErrorBoundary>);
+createRoot(document.getElementById("root")).render(<ErrorBoundary><SignatureSweep><AuthGate renderApp={(owner) => <DebtPeopleProvider key={owner.id} ownerId={owner.id}><FinanceApp owner={owner} /></DebtPeopleProvider>} /></SignatureSweep></ErrorBoundary>);
