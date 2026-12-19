@@ -50,7 +50,7 @@ it("abre a Central de Salário pelo atalho do cabeçalho sem salvar configuraç�
 
 it("abre Reserva Alencar e oferece as duas origens do aporte", async () => {
   render(mounted.element);
-  fireEvent.click(within(screen.getByRole("complementary")).getByRole("button", { name: "Reserva Alencar" }));
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Menu superior" })).getByRole("button", { name: "Reserva Alencar" }));
   const add = await screen.findByRole("button", { name: "Adicionar aporte avulso" });
   fireEvent.click(add);
   const form = within(screen.getByRole("form", { name: "Aporte avulso" }));
@@ -82,26 +82,27 @@ it.each([
   expect(await screen.findByRole("heading", { name: "Relatórios", level: 2 })).toBeInTheDocument();
 });
 
-it("não oferece Calendário no menu compartilhado entre desktop e Mais no celular", async () => {
+it("oferece o menu superior no PC e mantém os módulos em Mais no celular", async () => {
   render(mounted.element);
 
-  const desktop = within(screen.getByRole("complementary"));
+  const desktop = within(screen.getByRole("navigation", { name: "Menu superior" }));
   expect(desktop.queryByRole("button", { name: "Calendário" })).not.toBeInTheDocument();
   expect(desktop.getByRole("button", { name: "Relatórios" })).toBeInTheDocument();
-  expect(desktop.getByRole("button", { name: "Eliminar despesas" })).toBeInTheDocument();
+  expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
 
   const mobile = within(screen.getByRole("navigation", { name: "Navegação principal no celular" }));
   fireEvent.click(mobile.getByRole("button", { name: "Mais" }));
-  expect(screen.getByRole("complementary")).toHaveClass("open");
-  expect(desktop.queryByRole("button", { name: "Calendário" })).not.toBeInTheDocument();
-  fireEvent.click(desktop.getByRole("button", { name: "Relatórios" }));
+  const drawer = within(screen.getByRole("complementary"));
+  expect(drawer.queryByRole("button", { name: "Calendário" })).not.toBeInTheDocument();
+  expect(drawer.getByRole("button", { name: "Eliminar despesas" })).toBeInTheDocument();
+  fireEvent.click(drawer.getByRole("button", { name: "Relatórios" }));
   expect(await screen.findByRole("button", { name: "Exportar CSV" })).toBeInTheDocument();
-  expect(screen.getByRole("complementary")).not.toHaveClass("open");
+  expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
 });
 
 it("mantém Eu devo e Me devem para gestão e abre o cadastro de quatro tipos só em Movimentações", async () => {
   render(mounted.element);
-  const desktop = within(screen.getByRole("complementary"));
+  const desktop = within(screen.getByRole("navigation", { name: "Menu superior" }));
   for (const [page, heading] of [["Me devem", "Total a receber"], ["Eu devo", "Total que eu devo"]]) {
     fireEvent.click(desktop.getByRole("button", { name: page }));
     expect(await screen.findByRole("heading", { name: heading })).toBeInTheDocument();
@@ -122,7 +123,7 @@ it.each([
   ["receivable", "obligations", { direction: "receivable", status: "open", counterparty_name: "Pessoa teste" }],
 ])("salva o cadastro %s apenas no módulo correto, sem duplicar caixa", async (type, table, fields) => {
   render(mounted.element);
-  const desktop = within(screen.getByRole("complementary"));
+  const desktop = within(screen.getByRole("navigation", { name: "Menu superior" }));
   fireEvent.click(desktop.getByRole("button", { name: "Movimentações" }));
   fireEvent.click(screen.getAllByRole("button", { name: "Novo lançamento" }).at(-1));
   const editor = within(screen.getByRole("form", { name: "Novo lançamento" }));
@@ -141,7 +142,7 @@ it.each(["payable", "receivable"])("registra retroativo em %s sem dar baixa no m
   vi.setSystemTime(new Date(2026, 11, 13, 12));
   try {
     render(mounted.element);
-    fireEvent.click(within(screen.getByRole("complementary")).getByRole("button", { name: "Movimentações" }));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Menu superior" })).getByRole("button", { name: "Movimentações" }));
     fireEvent.click(screen.getAllByRole("button", { name: "Novo lançamento" }).at(-1));
     const form = within(screen.getByRole("form", { name: "Novo lançamento" }));
     fireEvent.change(form.getByLabelText("Tipo de lançamento"), { target: { value: type } });

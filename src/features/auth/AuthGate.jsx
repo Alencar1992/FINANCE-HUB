@@ -1,15 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { ShieldCheck, WalletCards } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 import { APP_URL, authErrorPt } from "./auth-utils";
+import { LiquidBrand } from "../appearance/LiquidBrand";
 
 function AuthCard({ title, text, error, message, children }) {
   return (
     <div className="onboarding">
-      <div className="onboard-brand">
-        <span><WalletCards /></span>
-        Finance Hub
-      </div>
+      <div className="onboard-brand"><LiquidBrand /></div>
       <div className="onboard-card">
         <div className="onboard-icon"><ShieldCheck /></div>
         <h1>{title}</h1>
@@ -248,7 +246,7 @@ export function AuthGate({ renderApp }) {
   if (loading) {
     return (
       <div className="boot">
-        <span><WalletCards /></span>
+        <LiquidBrand />
         <p>Preparando seu Finance Hub…</p>
       </div>
     );
@@ -294,12 +292,12 @@ export function AuthGate({ renderApp }) {
         <button className="auth-switch" onClick={() => supabase.auth.signOut()}>Sair</button>
       </AuthCard>
     );
-    return <div className="boot"><span><WalletCards /></span><p>Preparando seu perfil…</p></div>;
+    return <div className="boot"><LiquidBrand /><p>Preparando seu perfil…</p></div>;
   }
 
   return (
     <div className="onboarding">
-      <div className="onboard-brand"><span><WalletCards /></span>Finance Hub</div>
+      <div className="onboard-brand"><LiquidBrand /></div>
       <div className="onboard-card">
         <div className="onboard-icon"><ShieldCheck /></div>
         <h1>{mode === "login" ? "Acesse seu Finance Hub" : mode === "forgot" ? "Redefina sua senha" : "Crie sua conta segura"}</h1>
