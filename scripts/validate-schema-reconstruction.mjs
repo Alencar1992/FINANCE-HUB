@@ -40,7 +40,7 @@ const expectedFiles = [
   '20261212124626_delivery_diary.sql',
   '20261213015440_card_management.sql',
   '20261213113420_retroactive_obligation_schedule.sql',
-  '20261219133229_salary_fifth_business_day.sql',
+  '20261219134013_salary_fifth_business_day.sql',
 ];
 const expected = {
   migrations: 37,

@@ -48,7 +48,7 @@ Em **Pagamento principal**, marque **Pagar no 5º dia útil** para ver a data ca
 
 O lançamento automático, quando habilitado separadamente, usa essa mesma data. Desmarcar a opção restaura o dia fixo. A configuração não muda adiantamentos nem reescreve lançamentos já registrados. Se não houver cinco dias úteis no mês com as datas informadas, o salário não será lançado automaticamente naquele mês.
 
-Para a [issue #46](https://github.com/Alencar1992/FINANCE-HUB/issues/46), aplique a migration `20261219133229_salary_fifth_business_day.sql` antes de publicar o frontend. A mudança é aditiva e usa o isolamento por proprietário e a proteção contra duplicação existentes. Em caso de reversão do frontend, preserve a migration e o histórico; contas com o modo ativo continuarão seguindo o 5º dia no banco até que a opção seja desativada.
+Para a [issue #46](https://github.com/Alencar1992/FINANCE-HUB/issues/46), verifique se a migration `20261219134013_salary_fifth_business_day.sql` está registrada no Supabase antes de publicar o frontend. A mudança é aditiva e usa o isolamento por proprietário e a proteção contra duplicação existentes. Em caso de reversão do frontend, preserve a migration e o histórico; contas com o modo ativo continuarão seguindo o 5º dia no banco até que a opção seja desativada.
 
 ## Cartões
 
