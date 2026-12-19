@@ -450,6 +450,15 @@ if (await scalar(db, 'select count(*) from public.reserve_contributions') !== 0)
   throw new Error('Aportes da reserva ficaram visíveis para outra conta.');
 }
 await db.exec('reset role;');
+await db.exec('select private.create_weekly_finance_backups();');
+const backedUpReserve = await scalar(db, `select count(*) from public.finance_backups b
+  cross join lateral jsonb_array_elements(b.snapshot->'reserve_contributions') r
+  where b.owner_id = '${ownerA}' and b.backup_date = current_date
+    and (r->>'source' = 'external' or exists (
+      select 1 from jsonb_array_elements(b.snapshot->'transactions') t
+      where t->>'id' = r->>'transaction_id' and t->>'amount' = r->>'amount'
+    ))`);
+if (backedUpReserve !== 2) throw new Error('Backup semanal não preservou os dois aportes e a saída vinculada.');
 
 console.table(actual);
 console.log(`OK: as ${actual.migrations} migrations reconstruíram o catálogo público esperado.`);

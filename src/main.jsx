@@ -1637,7 +1637,7 @@ const exportGroups=[
   {id:"movements",label:"Movimentações e obrigações",tables:[["transactions","Movimentações","transaction_date"],["obligations","Obrigações","next_due_date"]]},
   {id:"cards",label:"Cartões e compras",tables:[["cards","Cartões","created_at"],["card_purchases","Compras dos cartões","first_due_date"]]},
   {id:"subscriptions",label:"Assinaturas e cobranças",tables:[["subscriptions","Assinaturas","created_at"],["subscription_charges","Cobranças de assinaturas","due_date"]]},
-  {id:"investments",label:"Investimentos e metas",tables:[["investments","Investimentos","invested_at"],["investment_snapshots","Posições dos investimentos","reference_month"],["financial_goals","Metas financeiras","target_date"]]},
+  {id:"investments",label:"Reserva, investimentos e metas",tables:[["reserve_contributions","Aportes avulsos","created_at"],["investments","Investimentos","invested_at"],["investment_snapshots","Posições dos investimentos","reference_month"],["financial_goals","Metas financeiras","target_date"]]},
   {id:"salary",label:"Salário",tables:[["salary_settings","Configurações de salário","updated_at"],["salary_events","Eventos de salário","reference_month"]]},
   {id:"debt-plan",label:"Gastos do plano e responsáveis",tables:[["expense_plan_items","Gastos do plano","created_at"],["debt_people","Responsáveis",null]]},
   {id:"functions",label:"Funções personalizadas",tables:[["custom_modules","Funções personalizadas","created_at"],["custom_module_entries","Registros personalizados","created_at"]]},
