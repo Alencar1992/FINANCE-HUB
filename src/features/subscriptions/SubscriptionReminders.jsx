@@ -14,7 +14,7 @@ export function SubscriptionReminders({ ownerId, onOpen }) {
       const request = ++revision;
       const today = financeDate();
       const { data, error } = await supabase.from("subscription_charges")
-        .select("id,participant_name,amount,status,reference_month,due_date,subscriptions(name)")
+        .select("id,participant_name,amount,status,reference_month,due_date,subscriptions!subscription_charge_owner(name)")
         .eq("owner_id", ownerId).in("status", ["pending", "overdue"])
         .lte("reference_month", today.slice(0, 7) + "-01").order("due_date");
       if (active && request === revision && !error) setCharges(subscriptionReminders(data || [], today));

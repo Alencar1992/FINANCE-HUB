@@ -173,4 +173,38 @@ describe("tela unificada de movimentações", () => {
     await waitFor(() => expect(service.updateFinancialMovement).toHaveBeenCalledWith("owner-1", "transaction", debit.id,
       expect.objectContaining({ transaction_type: "expense", total_amount: 21.50, installment_count: 1, is_recurring: false, status: "paid" })));
   });
+  it("mantém compras editáveis quando assinaturas falham e permite recarregar", async () => {
+    const purchase = {
+      id: "credit-2", cards: { name: "Inter" }, description: "Revisão da moto",
+      category: "Manutenção", purchased_by: "Lucas", status: "open", total_amount: 1581.4,
+      installment_count: 10, installment_amount: 158.14, paid_installments: 3,
+      purchase_date: "2026-08-12", first_due_date: "2026-12-10",
+    };
+    service.fetchLinkedMovements
+      .mockResolvedValueOnce([emptySource, { data: [purchase] }, { error: { code: "PGRST201" } }])
+      .mockResolvedValueOnce([emptySource, { data: [purchase] }, emptySource])
+      .mockResolvedValue([emptySource, { data: [purchase] }, emptySource]);
+    service.fetchMovementSource.mockResolvedValue({ data: purchase, error: null });
+    service.updateFinancialMovement.mockResolvedValue({ error: null });
+    const refresh = vi.fn();
+    render(<UnifiedMovements owner={{ id: "owner-1" }} baseRows={[
+      { id: "pay", type: "in", name: "Salário", cat: "Salário", value: 1000, rawDate: "2026-12-05", rawStatus: "received" },
+    ]} open={vi.fn()} notify={vi.fn()} refresh={refresh} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("cobranças de assinaturas");
+    fireEvent.click(screen.getByRole("button", { name: "Cartão de crédito" }));
+    fireEvent.change(screen.getByLabelText("Buscar lançamento"), { target: { value: "revisao" } });
+    expect(screen.getByText("Inter · Revisão da moto")).toBeVisible();
+    expect(screen.getByText("Fatura: 10/12/2026")).toBeVisible();
+    expect(screen.queryByText("Salário")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Recarregar" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(refresh).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Editar movimentação" }));
+    const editor = within(await screen.findByRole("dialog"));
+    fireEvent.change(editor.getByLabelText("Descrição"), { target: { value: "Revisão da moto corrigida" } });
+    fireEvent.click(editor.getByRole("button", { name: "Salvar alterações" }));
+    await waitFor(() => expect(service.updateFinancialMovement).toHaveBeenCalledWith("owner-1", "card_purchase", "credit-2",
+      expect.objectContaining({ description: "Revisão da moto corrigida", total_amount: 1581.4 })));
+  });
+
 });

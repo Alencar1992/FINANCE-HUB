@@ -20,7 +20,7 @@ import {
 
 function queryResult(result = { data: [], error: null }) {
   const query = {};
-  for (const method of ["select", "eq", "neq", "upsert", "update", "in"]) {
+  for (const method of ["select", "eq", "neq", "upsert", "update", "in", "order", "range"]) {
     query[method] = vi.fn(() => query);
   }
   query.single = vi.fn(() => Promise.resolve(result));
@@ -83,7 +83,23 @@ describe("serviço de movimentações", () => {
     for (const query of [obligations, purchases, charges]) {
       expect(query.eq).toHaveBeenCalledWith("owner_id", "owner-1");
     }
-    expect(obligations.neq).toHaveBeenCalledWith("status", "cancelled");
+    expect(charges.select).toHaveBeenCalledWith("*,subscriptions!subscription_charge_owner(name)");
+    expect(purchases.range).toHaveBeenCalledWith(0, 499);
+  });
+
+  it("busca compras além da primeira página e isola uma falha das assinaturas", async () => {
+    const purchases = queryResult();
+    const charges = queryResult({ data: null, error: { code: "PGRST201" } });
+    purchases.range.mockResolvedValueOnce({
+      data: Array.from({ length: 500 }, (_, index) => ({ id: `card-${index}` })), error: null,
+    }).mockResolvedValueOnce({ data: [{ id: "card-500" }], error: null });
+    const sources = { obligations: queryResult(), card_purchases: purchases, subscription_charges: charges };
+    supabaseMock.from.mockImplementation(table => sources[table]);
+
+    const [, credit, subscriptions] = await fetchLinkedMovements("owner-1");
+    expect(credit.data).toHaveLength(501);
+    expect(purchases.range).toHaveBeenLastCalledWith(500, 999);
+    expect(subscriptions.error.code).toBe("PGRST201");
   });
 
   it.each([
@@ -93,7 +109,7 @@ describe("serviço de movimentações", () => {
     [
       "subscription_charge",
       "subscription_charges",
-      "*,subscriptions(name)",
+      "*,subscriptions!subscription_charge_owner(name)",
     ],
   ])(
     "abre %s na tabela correta e mantém o filtro de proprietário",

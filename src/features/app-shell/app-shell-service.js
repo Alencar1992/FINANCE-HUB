@@ -1,4 +1,5 @@
 import { supabase } from "../../lib/supabase";
+import { readPages } from "../../lib/read-pages";
 
 // Impede consultas financeiras sem o identificador do proprietário.
 function requireOwnerId(ownerId) {
@@ -17,11 +18,12 @@ export async function getProfileAssetSignedUrl(assetPath, expiresIn = 3600) {
 
 export function fetchTransactions(ownerId) {
   requireOwnerId(ownerId);
-  return supabase
+  return readPages(() => supabase
     .from("transactions")
     .select("*")
     .eq("owner_id", ownerId)
-    .order("transaction_date", { ascending: false });
+    .order("transaction_date", { ascending: false }))
+    .then(data => ({ data, error: null }), error => ({ data: null, error }));
 }
 
 export function fetchNextMonthlyClosure(ownerId) {
