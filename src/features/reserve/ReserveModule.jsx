@@ -35,7 +35,7 @@ export function ReserveModule({ ownerId, title, notify, children, onOpenDebtPlan
     return () => window.removeEventListener("finance-data-changed", update);
   }, []);
   const current = snapshot?.ownerId === ownerId && snapshot.revision === revision ? snapshot : null;
-  const totals = current?.data ? reserveTotals(current.data.investments, current.data.contributions) : null;
+  const totals = current?.data ? reserveTotals(current.data.investments, current.data.contributions, current.data.withdrawals) : null;
   const amount = parseBRNumber(form?.amount);
 
   async function add(event) {
@@ -69,6 +69,7 @@ export function ReserveModule({ ownerId, title, notify, children, onOpenDebtPlan
           <div><span>Total da {title}</span><strong>{money(totals.total)}</strong></div>
           <div><span>Posição da Reserva de Poupança</span><strong>{money(totals.salaryReserve)}</strong></div>
           <div><span>Aportes avulsos</span><strong>{money(totals.manual)}</strong></div>
+          {current.data.withdrawals?.length > 0 && <div><span>Usos em desejos</span><strong>{money(current.data.withdrawals.reduce((sum, row) => sum + Number(row.purchase_amount), 0))}</strong></div>}
         </div>
         {!form && <button type="button" className="primary" onClick={() => setForm({ amount: "", source: "" })}>Adicionar aporte avulso</button>}
       </>}

@@ -20,7 +20,7 @@ export function fetchTransactions(ownerId) {
   requireOwnerId(ownerId);
   return readPages(() => supabase
     .from("transactions")
-    .select("*")
+    .select("*,cards!transactions_debit_card_id_fkey(delivery_account_since)")
     .eq("owner_id", ownerId)
     .order("transaction_date", { ascending: false }))
     .then(data => ({ data, error: null }), error => ({ data: null, error }));

@@ -13,11 +13,12 @@ export function reserveTitle(profile) {
 const cents = value => Math.round(roundMoney(value) * 100);
 export const isSalaryReserve = row => row.name?.trim().toLowerCase() === "reserva de poupança";
 
-export function reserveTotals(investments, contributions) {
+export function reserveTotals(investments, contributions, withdrawals = []) {
   const salaryReserve = investments.filter(row => row.active && isSalaryReserve(row))
     .reduce((sum, row) => sum + cents(Number(row.current_amount)), 0);
   const manual = contributions.reduce((sum, row) => sum + cents(Number(row.amount)), 0);
-  return { salaryReserve: salaryReserve / 100, manual: manual / 100, total: (salaryReserve + manual) / 100 };
+  const withdrawn = withdrawals.reduce((sum, row) => sum + cents(Number(row.purchase_amount)), 0);
+  return { salaryReserve: salaryReserve / 100, manual: manual / 100, total: (salaryReserve + manual - withdrawn) / 100 };
 }
 
 export function planPayoff(debts, net, requested) {

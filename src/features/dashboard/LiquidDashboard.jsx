@@ -21,7 +21,7 @@ export function LiquidShortcuts({ ownerId, onNavigate, reserveName }) {
         if (!active) return;
         setValues({
           reserve: reserve.status === "fulfilled"
-            ? reserveTotals(reserve.value.investments, reserve.value.contributions).total : null,
+            ? reserveTotals(reserve.value.investments, reserve.value.contributions, reserve.value.withdrawals).total : null,
           delivery: delivery.status === "fulfilled" ? summarizeDeliveries(delivery.value ?? []).net : null,
         });
       });
