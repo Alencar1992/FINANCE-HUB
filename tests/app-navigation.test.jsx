@@ -268,3 +268,38 @@ it("mantém Reserva Alencar só para a conta personalizada e abre pelo atalho", 
     expect(await screen.findByText("Total da Reserva Alencar")).toBeVisible();
   } finally { mounted.owner = original; }
 });
+
+it("oferece lançamento retroativo abaixo de parcelar e envia o histórico de crédito", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-20T15:00:00Z"));
+  try {
+    database.cards = [{ id: "credit-card", name: "Meu cartão", bank: "Banco", active: true, card_type: "credit", closing_day: 3, due_day: 10 }];
+    render(mounted.element);
+    const header = within(screen.getByRole("heading", { level: 1 }).closest("header"));
+    fireEvent.click(header.getByRole("button", { name: "Nova movimentação", exact: true }));
+    const form = within(screen.getByRole("form", { name: "Novo lançamento" }));
+    fireEvent.change(form.getByLabelText("Tipo de lançamento"), { target: { value: "credit" } });
+    fireEvent.change(await form.findByLabelText("Cartão de crédito"), { target: { value: "credit-card" } });
+    fireEvent.change(form.getByLabelText("Descrição"), { target: { value: "Revisão da moto" } });
+    fireEvent.change(form.getByLabelText("Valor total"), { target: { value: "158140" } });
+    const parcel = form.getByLabelText("Parcelar este valor");
+    const retroactive = form.getByLabelText("Lançamento retroativo");
+    expect(parcel.closest("label").nextElementSibling).toBe(retroactive.closest("label"));
+    fireEvent.click(parcel);
+    fireEvent.click(retroactive);
+    const save = form.getByRole("button", { name: "Salvar lançamento" });
+    expect(save).toBeDisabled();
+    fireEvent.change(form.getByLabelText("Quantidade de parcelas"), { target: { value: "10" } });
+    fireEvent.change(form.getByLabelText("Data original da compra"), { target: { value: "2026-08-12" } });
+    fireEvent.click(form.getByLabelText("Informar a quantidade exata"));
+    fireEvent.change(form.getByLabelText("Parcelas já pagas"), { target: { value: "3" } });
+    await waitFor(() => expect(form.getByLabelText("Responsável pela dívida")).toHaveValue("holder"));
+    fireEvent.click(save);
+    await waitFor(() => expect(database.registrations).toHaveLength(1));
+    expect(database.registrations[0].p_details).toMatchObject({
+      installments: 10, date: "2026-08-12",
+      retroactive_history: { mode: "custom", paid_installments: "3" },
+    });
+    expect(database.writes).toEqual([]);
+  } finally { vi.useRealTimers(); }
+});

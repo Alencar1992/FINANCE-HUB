@@ -283,6 +283,7 @@ function FinanceApp({ owner }) {
       const responsible = people.find(person => person.active && person.id === f.get("responsible_id"));
       const recurring = f.get("card_subscription") === "on";
       const shared = recurring && f.get("shared_subscription") === "on";
+      const retroactive = !recurring && f.get("retroactive_credit") === "on";
       const participants = shared ? readSubscriptionShares(f, total) : [];
       if (!cardId || !responsible) {
         notify("Selecione um cartão de crédito e o responsável pela compra.");
@@ -298,6 +299,10 @@ function FinanceApp({ owner }) {
           card_id: cardId, responsible_id: responsible.id, name, notes, total, installments: count, date,
           category: String(f.get("cat") || "").trim() || suggestCategory(name, "expense").category,
           recurring, shared, participants, payment_day: shared ? Number(f.get("share_due_day")) : 31,
+          ...(retroactive && { retroactive_history: {
+            mode: f.get("payment_history"),
+            paid_installments: f.get("payment_history") === "custom" ? f.get("paid_installments") : null,
+          } }),
         },
       });
       if (error) {
@@ -306,7 +311,7 @@ function FinanceApp({ owner }) {
       }
       setModal(null);
       window.dispatchEvent(new Event("finance-data-changed"));
-      notify(recurring ? "Compra e assinatura mensal cadastradas." : "Compra registrada no cartão de crédito.");
+      notify(recurring ? "Compra e assinatura mensal cadastradas." : retroactive ? "Compra retroativa registrada no cartão." : "Compra registrada no cartão de crédito.");
       return true;
     }
     if (typeKey === "payable" || typeKey === "receivable") {
