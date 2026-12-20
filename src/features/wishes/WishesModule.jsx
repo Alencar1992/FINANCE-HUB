@@ -7,7 +7,7 @@ import { fetchDeliveryDays } from "../deliveries/delivery-service";
 import { financeDate } from "../subscriptions/subscription-rules";
 import { supabase } from "../../lib/supabase";
 import { deliveryPace, estimateWish, recentDeliveryPeriod } from "./wish-rules";
-import { confirmWishPurchase, fetchWishes, repayWish, saveWish } from "./wish-service";
+import { confirmWishPurchase, fetchWishes, repayWish, reserveWishOnNext, saveWish } from "./wish-service";
 import "./wishes.css";
 
 const methods = { credit: "Crédito", debit: "Débito", pix: "Pix" };
@@ -17,7 +17,7 @@ const shortNumber = value => value < 0.1 ? "< 0,1" : value.toLocaleString("pt-BR
 
 function WishPurchaseForm({ item, cards, onSave, onCancel, busy }) {
   const [method, setMethod] = useState("pix");
-  const [source, setSource] = useState("cash");
+  const [source, setSource] = useState(item.next_reserved > 0 && cards.some(card => card.delivery_account_since) ? "deliveries" : "cash");
   const [amount, setAmount] = useState("");
   const [count, setCount] = useState(1);
   const creditCards = cards.filter(card => card.card_type !== "debit" && card.closing_day && card.due_day);
@@ -64,6 +64,40 @@ function WishPurchaseForm({ item, cards, onSave, onCancel, busy }) {
       </div>
     </fieldset>
   </form>;
+}
+
+function NextReservationForm({ item, busy, onSave }) {
+  const [editing, setEditing] = useState(false);
+  const [mode, setMode] = useState("partial");
+  const reserved = Number(item.next_reserved || 0);
+  function submit(event) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const amount = mode === "total" ? Number(item.estimated_amount) : parseBRNumber(data.get("amount"));
+    if (amount > 0) onSave(amount, () => setEditing(false));
+  }
+  return <div className="wish-next">
+    <label className="installment-toggle">
+      <input type="checkbox" checked={reserved > 0 || editing} disabled={busy} onChange={event => {
+        if (event.target.checked) setEditing(true);
+        else if (reserved > 0) onSave(0, () => setEditing(false));
+        else setEditing(false);
+      }} /> Usar dinheiro da conta Next
+    </label>
+    {reserved > 0 && !editing && <button type="button" disabled={busy} onClick={() => setEditing(true)}>Alterar valor reservado</button>}
+    {editing && <form className="form" aria-label={`Reservar na Next para ${item.description}`} onSubmit={submit}>
+      <label>Quanto reservar?<select disabled={busy} value={mode} onChange={event => setMode(event.target.value)}>
+        <option value="partial">Parte do preço</option>
+        <option value="total">Preço total · {money(item.estimated_amount)}</option>
+      </select></label>
+      {mode === "partial" && <label>Valor a reservar<MoneyInput name="amount" defaultValue={reserved || undefined} disabled={busy} required /></label>}
+      <p>O valor fica separado do saldo disponível da Next até você comprar ou liberar a reserva.</p>
+      <div className="form-actions">
+        <button type="button" disabled={busy} onClick={() => setEditing(false)}>Cancelar</button>
+        <button className="primary" disabled={busy}>Reservar valor</button>
+      </div>
+    </form>}
+  </div>;
 }
 
 export function WishesModule({ ownerId, notify, onOpenCards }) {
@@ -132,6 +166,7 @@ export function WishesModule({ ownerId, notify, onOpenCards }) {
     const description = String(form.get("description") || "").trim();
     const amount = parseBRNumber(form.get("amount"));
     if (!description || !(amount > 0)) { setFormError("Informe o que você quer comprar e um valor maior que zero."); return; }
+    if (amount < Number(editor.next_reserved || 0)) { setFormError("Libere parte da reserva na Next antes de reduzir o preço."); return; }
     const fields = { description, estimated_amount: amount, target_date: form.get("target_date") || null };
     return run(async () => {
       const id = await saveWish(ownerId, editor.id, fields, editor.existing);
@@ -212,7 +247,9 @@ export function WishesModule({ ownerId, notify, onOpenCards }) {
       <div className="wish-items">
         {visible.map(item => {
           const bought = Boolean(item.payment_method);
-          const estimate = estimateWish(Number(item.estimated_amount), pace);
+          const reserved = Number(item.next_reserved || 0);
+          const remaining = Math.max(0, Math.round((Number(item.estimated_amount) - reserved) * 100) / 100);
+          const estimate = estimateWish(remaining, pace);
           const paid = item.credit?.status === "paid" || (item.credit && item.credit.paid_installments >= item.credit.installment_count);
           const purchasedAmount = Number(item.credit?.total_amount ?? item.expense?.amount ?? item.purchase_amount);
           const canceled = item.credit?.status === "cancelled" || item.expense?.status === "cancelled";
@@ -221,11 +258,22 @@ export function WishesModule({ ownerId, notify, onOpenCards }) {
               <strong>{money(bought ? purchasedAmount : Number(item.estimated_amount))}</strong></header>
             {!bought ? <>
               {item.target_date && <p>Quero comprar até <strong>{dateLabel(item.target_date)}</strong></p>}
-              {estimate ? <dl className="wish-estimate">
-                <div><dt>Dias trabalhados</dt><dd>{estimate.days}</dd></div>
-                <div><dt>Semanas no ritmo atual</dt><dd>{shortNumber(estimate.weeks)}</dd></div>
-                <div><dt>Meses no ritmo atual</dt><dd>{shortNumber(estimate.months)}</dd></div>
-              </dl> : <p>Estimativa disponível com uma média líquida positiva em Entregas.</p>}
+              <dl className="wish-estimate">
+                <div><dt>Reservado na Next</dt><dd>{money(reserved)}</dd></div>
+                <div><dt>Falta juntar</dt><dd>{money(remaining)}</dd></div>
+              </dl>
+              {remaining === 0 ? <p>Preço totalmente reservado.</p>
+                : estimate ? <div className="wish-projection">
+                  <strong>{estimate.days} {estimate.days === 1 ? "dia de entrega" : "dias de entrega"} para juntar {money(remaining)}</strong>
+                  <p>Estimativa de calendário: {shortNumber(estimate.weeks)} semana(s), ou {shortNumber(estimate.months)} mês(es), mantendo o ritmo dos últimos 30 dias.</p>
+                  <small>Base: {pace.days} dia(s) de entrega e {money(pace.net / pace.days)} líquidos por dia trabalhado. A data desejada é sua meta de compra.</small>
+                </div> : <p>Registre entregas com ganho líquido positivo para estimar quanto tempo falta.</p>}
+              {cards.some(card => card.delivery_account_since) && <NextReservationForm item={item} busy={busy}
+                onSave={(amount, done) => {
+                  if (amount > Number(item.estimated_amount)) { setFormError("O valor supera o preço do desejo."); return; }
+                  run(async () => { await reserveWishOnNext(item.id, amount); await load(); done(); },
+                    amount ? "Valor reservado na Next." : "Valor devolvido ao saldo disponível da Next.");
+                }} />}
               <div className="wish-actions">
                 <button type="button" disabled={busy} onClick={() => startEdit(item)}>Editar</button>
                 <button type="button" className="primary" disabled={busy} onClick={() => {

@@ -72,3 +72,7 @@
 .wish-estimate dt { color: var(--muted); font-size: .72rem; line-height: 1.3; }
 .wish-estimate dd { margin: 3px 0 0; font-weight: 700; }
 .wish-actions, .wish-credit { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+.wish-next { margin-block: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
+.wish-next button:not(.primary) { color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
+.wish-projection small { color: var(--muted); }
