@@ -1,7 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 
-const mounted = vi.hoisted(() => ({ element: null }));
+const mounted = vi.hoisted(() => ({
+  element: null,
+  owner: { id: "owner-1", name: "Perfil Teste", expense_plan_enabled: true, streaming_enabled: true },
+}));
 const database = vi.hoisted(() => ({ writes: [], transactions: [], cards: [], charges: [], registrations: [] }));
 vi.mock("react-dom/client", async (importOriginal) => {
   const original = await importOriginal();
@@ -13,7 +16,7 @@ vi.mock("react-dom/client", async (importOriginal) => {
   };
 });
 vi.mock("../src/features/auth/AuthGate", () => ({
-  AuthGate: ({ renderApp }) => renderApp({ id: "owner-1", name: "Perfil Teste", expense_plan_enabled: true, streaming_enabled: true }),
+  AuthGate: ({ renderApp }) => renderApp(mounted.owner),
 }));
 vi.mock("../src/lib/supabase", () => ({
   supabase: {
@@ -65,9 +68,11 @@ it("abre a Central de Salário pelo atalho do cabeçalho sem salvar configuraç�
   expect(database.writes).toEqual([]);
 });
 
-it("abre Reserva Alencar e oferece as duas origens do aporte", async () => {
+it("usa o nome do perfil na reserva e oferece as duas origens do aporte", async () => {
   render(mounted.element);
-  fireEvent.click(within(screen.getByRole("navigation", { name: "Menu superior" })).getByRole("button", { name: "Reserva Alencar" }));
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Menu superior" })).getByRole("button", { name: "Reserva Perfil Teste" }));
+  expect(screen.getByRole("heading", { level: 1, name: "Reserva Perfil Teste" })).toBeVisible();
+  expect(await screen.findByText("Total da Reserva Perfil Teste")).toBeVisible();
   const add = await screen.findByRole("button", { name: "Adicionar aporte avulso" });
   fireEvent.click(add);
   const form = within(screen.getByRole("form", { name: "Aporte avulso" }));
@@ -248,4 +253,18 @@ it("mostra somente as pendências no fim do mês e abre Assinaturas pelo aviso",
     fireEvent.click(within(screen.getByRole("navigation", { name: "Menu superior" })).getByRole("button", { name: "Início" }));
     expect(screen.queryByRole("region", { name: "Pendências de assinaturas" })).not.toBeInTheDocument();
   } finally { vi.useRealTimers(); }
+});
+
+it("mantém Reserva Alencar só para a conta personalizada e abre pelo atalho", async () => {
+  const original = mounted.owner;
+  mounted.owner = { ...original, id: "e86425f4-6be3-48d0-9dcd-92b3abe1b634", name: "Lucas" };
+  try {
+    render(mounted.element);
+    const top = within(screen.getByRole("navigation", { name: "Menu superior" }));
+    expect(top.getByRole("button", { name: "Reserva Alencar" })).toBeVisible();
+    const shortcut = within(document.querySelector(".liquid-shortcuts"));
+    fireEvent.click(shortcut.getByRole("button", { name: /^Reserva Alencar/ }));
+    expect(screen.getByRole("heading", { level: 1, name: "Reserva Alencar" })).toBeVisible();
+    expect(await screen.findByText("Total da Reserva Alencar")).toBeVisible();
+  } finally { mounted.owner = original; }
 });

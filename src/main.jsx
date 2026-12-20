@@ -95,6 +95,7 @@ import { ReportsModule } from "./features/reports/ReportsModule";
 import { SalaryPaymentSchedule } from "./features/salary/SalaryPaymentSchedule";
 import { FinancialSummary } from "./features/dashboard/FinancialSummary";
 import { ReserveModule } from "./features/reserve/ReserveModule";
+import { RESERVE_PAGE, reserveTitle } from "./features/reserve/reserve-rules";
 import { downloadBlob as exportDownload } from "./lib/download";
 import {
   calculateCardPayment,
@@ -131,7 +132,7 @@ const nav = [
   ["Relatórios", ChartNoAxesCombined],
   ["Entregas", Bike],
   ["Inteligência", BrainCircuit],
-  ["Reserva Alencar", PiggyBank],
+  [RESERVE_PAGE, PiggyBank],
   ["Configurações", Settings],
 ];
 const seedTx = [];
@@ -254,7 +255,8 @@ function FinanceApp({ owner }) {
   useEffect(() => {loadTransactions();const refresh=()=>loadTransactions();addEventListener("finance-data-changed",refresh);return()=>removeEventListener("finance-data-changed",refresh)}, [owner.id]);
   async function loadCustomModules(){const{data}=await fetchActiveCustomModules(owner.id);setCustomModules(data||[])}
   useEffect(()=>{loadCustomModules()},[owner.id]);
-  const visibleNav=[...nav.slice(0,7),...(profile.expense_plan_enabled!==false?[["Eliminar despesas",Target]]:[]),["Assinaturas",Play],...customModules.map(m=>[`module:${m.id}`,Sparkles,m.name]),...nav.slice(7)];
+  const reserveName = reserveTitle(profile);
+  const visibleNav=[...nav.slice(0,7),...(profile.expense_plan_enabled!==false?[["Eliminar despesas",Target]]:[]),["Assinaturas",Play],...customModules.map(m=>[`module:${m.id}`,Sparkles,m.name]),...nav.slice(7)].map(item => item[0] === RESERVE_PAGE ? [...item, reserveName] : item);
   function openNewMovement(cardId) {
     if (creatingMovement) return;
     setMovementCard(typeof cardId === "string" ? cardId : null);
@@ -386,7 +388,7 @@ function FinanceApp({ owner }) {
   }
   const appName = profile.app_name || "Finance Hub";
   const openPage = (name) => { setPage(name); setMenu(false); setProfileMenu(false); };
-  const topItems = new Set(["Início", "Movimentações", "Cartões", "Me devem", "Eu devo", "Relatórios", "Reserva Alencar", "Entregas", "Assinaturas"]);
+  const topItems = new Set(["Início", "Movimentações", "Cartões", "Me devem", "Eu devo", "Relatórios", RESERVE_PAGE, "Entregas", "Assinaturas"]);
   const accent = profile.app_color && profile.app_color.toLowerCase() !== "#6445ed" ? profile.app_color : "#319cff";
   return (
     <div className={dark ? "app liquid-production dark" : "app liquid-production"} style={{ "--violet": accent, "--user-bg": profile.background_color || "#f6f8fc" }}>
@@ -463,6 +465,7 @@ function FinanceApp({ owner }) {
           </nav>
           <div className="hello liquid-page-heading">
             <h1>{page === "Início" ? `Olá, ${owner.name.split(" ")[0]}`
+              : page === RESERVE_PAGE ? reserveName
               : page.startsWith("module:") ? customModules.find(m => `module:${m.id}` === page)?.name || "Função" : page}</h1>
           </div>
         </header>
@@ -472,6 +475,7 @@ function FinanceApp({ owner }) {
               owner={owner}
               setPage={setPage}
               tx={tx}
+              reserveName={reserveName}
             />
           ) : page === "Movimentações" ? (
             <UnifiedMovements owner={owner} baseRows={filtered} open={openNewMovement} notify={notify} refresh={loadTransactions} ask={ask} query={query}/>
@@ -505,8 +509,8 @@ function FinanceApp({ owner }) {
             <FinancialIntelligence owner={owner} tx={tx} notify={notify} refresh={loadTransactions} ask={ask}/>
           ) : page === "Assinaturas" ? (
             <SubscriptionsModule ownerId={owner.id} notify={notify} renderStreamingAccess={profile.streaming_enabled ? subscriptions => <StreamingAccessBeta owner={owner} subscriptions={subscriptions} notify={notify} /> : undefined} />
-          ) : page === "Reserva Alencar" ? (
-            <ReserveModule key={owner.id} ownerId={owner.id} notify={notify} onOpenDebtPlan={()=>setPage("Eliminar despesas")}>
+          ) : page === RESERVE_PAGE ? (
+            <ReserveModule key={owner.id} ownerId={owner.id} title={reserveName} notify={notify} onOpenDebtPlan={()=>setPage("Eliminar despesas")}>
               <SavedInvestments owner={owner} notify={notify} />
             </ReserveModule>
           ) : page === "Criar função" ? (
@@ -639,7 +643,7 @@ function Notifications({ owner, setPage }) {
     </div>
   );
 }
-function Dashboard({ owner, setPage, tx }) {
+function Dashboard({ owner, setPage, tx, reserveName }) {
   const [overview, setOverview] = useState("flow");
   const [obligations, setObligations] = useState([]),
     [cardPurchases, setCardPurchases] = useState([]),
@@ -719,7 +723,7 @@ function Dashboard({ owner, setPage, tx }) {
         <div className="balance">
           <div><span>Saldo disponível</span><strong>{money(balance)}</strong></div>
         </div>
-        <LiquidShortcuts ownerId={owner.id} onNavigate={setPage} />
+        <LiquidShortcuts ownerId={owner.id} onNavigate={setPage} reserveName={reserveName} />
       </section>
       <div className="liquid-commitments">
         <button type="button" onClick={() => setPage("Eu devo")}><span>A pagar</span><strong>{money(payable)}</strong></button>

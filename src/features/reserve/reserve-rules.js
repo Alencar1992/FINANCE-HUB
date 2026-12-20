@@ -1,5 +1,15 @@
 import { roundMoney } from "../../lib/finance";
 
+export const RESERVE_PAGE = "Reserva";
+
+const ALENCAR_ACCOUNT_ID = "e86425f4-6be3-48d0-9dcd-92b3abe1b634";
+
+export function reserveTitle(profile) {
+  if (profile.id === ALENCAR_ACCOUNT_ID) return "Reserva Alencar";
+  const name = profile.name?.trim();
+  return name ? `Reserva ${name}` : "Reserva";
+}
+
 const cents = value => Math.round(roundMoney(value) * 100);
 export const isSalaryReserve = row => row.name?.trim().toLowerCase() === "reserva de poupança";
 
