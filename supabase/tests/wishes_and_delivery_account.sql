@@ -1,4 +1,17 @@
 begin;
+
+-- Data explícita para testar o histórico sem depender da precisão do relógio do executor.
+with historic_platform as (
+  insert into public.delivery_platforms (owner_id, name)
+  values ('__OWNER_A__', 'Plataforma anterior à Next') returning id, owner_id
+), historic_day as (
+  insert into public.delivery_days (owner_id, work_date, distance_km, efficiency_km_l, fuel_price, recorded_at)
+  values ('__OWNER_A__', (now() at time zone 'America/Sao_Paulo')::date - 15, 0, 30, 6, clock_timestamp() - interval '1 day')
+  returning id, owner_id
+)
+insert into public.delivery_earnings (owner_id, day_id, platform_id, gross_amount)
+select d.owner_id, d.id, p.id, 250 from historic_day d join historic_platform p using (owner_id);
+
 set local role authenticated;
 select set_config('request.jwt.claim.sub', '__OWNER_A__', true);
 select set_config('request.jwt.claims', '{"sub":"__OWNER_A__","is_anonymous":false}', true);
@@ -22,8 +35,6 @@ declare
   account jsonb;
 begin
   insert into public.delivery_platforms (owner_id, name) values (owner, 'Entregas teste desejos') returning id into platform;
-  perform public.save_delivery_day(null,null,today - 15,0,30,6,jsonb_build_array(jsonb_build_object('platform_id',platform,'gross_amount',250)));
-
   insert into public.cards (owner_id,bank,name,card_type,delivery_account_since)
   values (owner,'Next','Next teste','debit',clock_timestamp()) returning id into next_card;
   delivery := public.save_delivery_day(null,null,today - 14,60,30,6,jsonb_build_array(jsonb_build_object('platform_id',platform,'gross_amount',100)));
