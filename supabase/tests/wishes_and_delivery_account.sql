@@ -60,9 +60,24 @@ begin
     (target_with_pix,owner,'Pix teste',30),
     (too_expensive,owner,'Compra acima do saldo',900000000000);
 
+  perform public.set_wish_next_hold(target_from_reserve,80);
+  perform public.set_wish_next_hold(target_with_pix,30);
+  perform public.set_wish_next_hold(target_with_pix,30);
+  account := public.delivery_account_balance(next_card);
+  if (account->>'reserved')::numeric <> 110 or (account->>'available')::numeric <> 8 then
+    raise exception 'A reserva não reduziu o disponível exatamente uma vez';
+  end if;
+  begin
+    perform public.register_card_debit(next_card,gen_random_uuid(),'Outro gasto',9,today);
+    raise exception 'Uma compra usou saldo reservado';
+  exception when check_violation then null;
+  end;
+
   perform public.record_wish_purchase(target_with_pix,'pix','deliveries',next_card,null,today,30,1);
   perform public.record_wish_purchase(target_with_pix,'pix','deliveries',next_card,null,today,30,1);
   if (public.delivery_account_balance(next_card)->>'balance')::numeric <> 88 or
+     (public.delivery_account_balance(next_card)->>'reserved')::numeric <> 80 or
+     (select count(*) from public.wish_next_history where action='purchased' and card_id=next_card and amount=30) <> 1 or
      (select count(*) from public.transactions t where t.debit_card_id=next_card and t.payment_method='Pix') <> 1 then
     raise exception 'Pix vinculado não foi abatido exatamente uma vez';
   end if;
@@ -76,6 +91,10 @@ begin
   perform public.add_reserve_contribution(gen_random_uuid(),200,'external');
   select coalesce(sum(amount),0) into start_amount from public.reserve_contributions where owner_id=owner;
   perform public.record_wish_purchase(target_from_reserve,'debit','reserve',null,null,today,80,1);
+  if (public.delivery_account_balance(next_card)->>'available')::numeric <> 88 or
+     (select count(*) from public.wish_next_history where action='released' and card_id=next_card and amount=80) <> 1 then
+    raise exception 'A compra com outra origem não liberou a reserva';
+  end if;
   if not exists (select 1 from public.wishes where id=target_from_reserve and funding_source='reserve'
     and purchase_amount=80 and transaction_id is null and reserve_repayment_id is null) then
     raise exception 'Compra da reserva sem pendência ou duplicada no caixa';

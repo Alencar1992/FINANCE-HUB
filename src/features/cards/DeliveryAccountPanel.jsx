@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { MoneyInput } from "../../components/MoneyInput";
 import { money, parseBRNumber } from "../../lib/finance";
 import { supabase } from "../../lib/supabase";
+import { readPages } from "../../lib/read-pages";
 import "./delivery-account.css";
 
 export function DeliveryAccountPanel({ card, notify }) {
   const [snapshot, setSnapshot] = useState(null);
+  const [reservations, setReservations] = useState([]);
   const [additions, setAdditions] = useState([]);
   const [error, setError] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -15,14 +17,18 @@ export function DeliveryAccountPanel({ card, notify }) {
 
   const load = useCallback(async () => {
     const id = ++request.current;
-    const [balance, history] = await Promise.all([
+    const [balance, history, reservedHistory] = await Promise.all([
       supabase.rpc("delivery_account_balance", { p_card_id: card.id }),
       supabase.from("delivery_account_additions").select("id,amount,description,created_at")
         .eq("owner_id", card.owner_id).eq("card_id", card.id).order("created_at", { ascending: false }).limit(8),
+      readPages(() => supabase.from("wish_next_history").select("id,description,amount,action,created_at")
+        .eq("owner_id", card.owner_id).eq("card_id", card.id).order("created_at", { ascending: false }))
+        .then(data => ({ data }), error => ({ error })),
     ]);
     if (id !== request.current) return;
-    setError(Boolean(balance.error || history.error || !balance.data));
+    setError(Boolean(balance.error || history.error || reservedHistory.error || !balance.data));
     if (balance.data && !balance.error) setSnapshot(balance.data);
+    if (!reservedHistory.error) setReservations(reservedHistory.data);
     if (!history.error) setAdditions(history.data || []);
   }, [card.id, card.owner_id]);
 
@@ -71,7 +77,9 @@ export function DeliveryAccountPanel({ card, notify }) {
     {!snapshot && !error && <p role="status">Carregando saldo…</p>}
     {snapshot && <>
       <div className="delivery-account-grid">
-        <div><span>Saldo registrado</span><strong>{money(snapshot.balance)}</strong></div>
+        <div><span>Saldo total</span><strong>{money(snapshot.balance)}</strong></div>
+        <div><span>Disponível</span><strong>{money(snapshot.available)}</strong></div>
+        <div className="next-held"><span>Reservado para desejos</span><strong>{money(snapshot.reserved)}</strong></div>
         <div><span>Líquido das entregas</span><strong>{money(snapshot.delivery)}</strong></div>
         <div><span>Valores avulsos</span><strong>{money(snapshot.manual)}</strong></div>
         <div><span>Compras e Pix</span><strong>{money(snapshot.used)}</strong></div>
@@ -90,6 +98,14 @@ export function DeliveryAccountPanel({ card, notify }) {
         </div>
       </fieldset>
     </form>}
+    {reservations.length > 0 && <div className="delivery-account-additions">
+      <h3>Histórico de reservas e compras de desejos</h3>
+      <ul>{reservations.map(row => <li key={row.id}>
+        <span>{({ reserved: "Valor reservado para", released: "Valor liberado de", purchased: "Compra com reserva de" })[row.action]} {row.description}
+          <small>{new Date(row.created_at).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}</small>
+        </span><strong>{money(row.amount)}</strong>
+      </li>)}</ul>
+    </div>}
     {additions.length > 0 && <div className="delivery-account-additions">
       <h3>Últimos valores avulsos</h3>
       <ul>{additions.map(row => <li key={row.id}>

@@ -31,3 +31,6 @@
   padding-block: 8px;
   border-bottom: 1px solid var(--border);
 }
+
+.delivery-account-grid .next-held { border-color: #3c9e6b; }
+.delivery-account-additions li small { display: block; color: var(--muted); }

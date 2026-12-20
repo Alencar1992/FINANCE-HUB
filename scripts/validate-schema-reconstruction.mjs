@@ -45,16 +45,17 @@ const expectedFiles = [
   '20261220164602_credit_card_subscriptions.sql',
   '20261220174227_retroactive_credit_purchases.sql',
   '20261220215443_wishes_and_delivery_account.sql',
+  '20261220222531_wish_next_reservations.sql',
 ];
 const expected = {
-  migrations: 41,
-  tables: 32,
-  columns: 349,
-  constraints: 197,
-  indexes: 88,
-  policies: 62,
-  triggers: 34,
-  functions: 36,
+  migrations: 42,
+  tables: 33,
+  columns: 357,
+  constraints: 202,
+  indexes: 90,
+  policies: 63,
+  triggers: 35,
+  functions: 39,
 };
 
 const bootstrap = `

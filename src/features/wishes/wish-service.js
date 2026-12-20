@@ -36,3 +36,8 @@ export async function repayWish(wishId, source) {
   const { data, error } = await supabase.rpc("repay_wish_reserve", { p_id: wishId, p_source: source });
   if (error || !data) throw error ?? new Error("Reposição não confirmada.");
 }
+
+export async function reserveWishOnNext(wishId, amount) {
+  const { error } = await supabase.rpc("set_wish_next_hold", { p_id: wishId, p_amount: amount });
+  if (error) throw error;
+}
