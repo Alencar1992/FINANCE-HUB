@@ -140,6 +140,10 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh, ask, 
 
   async function remove() {
     if (saving) return;
+    if (editing.sourceType === "card_purchase" && editing.subscription_id) {
+      notify("Use o status Cancelado para manter o histórico desta compra mensal.");
+      return;
+    }
     setSaving(true);
     try {
       if (ask && !await ask({ kind: "confirm", tone: "danger", title: "Excluir movimento?", message: "A remoção também pode atualizar lançamentos vinculados. Confirme para continuar.", confirmLabel: "Excluir movimento" })) return;

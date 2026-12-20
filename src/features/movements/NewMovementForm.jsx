@@ -3,11 +3,17 @@ import { MoneyInput } from "../../components/MoneyInput";
 import { installmentAmount, money, parseBRNumber } from "../../lib/finance";
 import { DebtPersonField, useDebtPeople } from "../debts/DebtPeople";
 import { getRetroactiveObligation, localObligationDate, obligationInstallmentAmount } from "./obligation-schedule";
+import { CreditCardSelect, SubscriptionShares, creditCategory, useCreditMovementOptions } from "./CreditMovementFields";
+import { financeDate } from "../subscriptions/subscription-rules";
 import "./retroactive-installments.css";
 
-export function NewMovementForm({ onSave, findPhone, onCancel, onBusy }) {
+export function NewMovementForm({ onSave, findPhone, onCancel, onBusy, ownerId, initialCard, suggestCreditCategory }) {
   const { people, defaultId } = useDebtPeople();
-  const [type, setType] = useState("in");
+  const [type, setType] = useState(initialCard ? "credit" : "in");
+  const [description, setDescription] = useState("");
+  const [customCategory, setCustomCategory] = useState("");
+  const [creditMonthly, setCreditMonthly] = useState(false);
+  const [shared, setShared] = useState(false);
   const [total, setTotal] = useState("");
   const [phone, setPhone] = useState(null);
   const [debtor, setDebtor] = useState(null);
@@ -21,6 +27,13 @@ export function NewMovementForm({ onSave, findPhone, onCancel, onBusy }) {
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
   const request = useRef(null);
+  const credit = type === "credit";
+  const creditOptions = useCreditMovementOptions(ownerId, credit);
+  const category = customCategory || creditCategory(creditOptions.history, description, suggestCreditCategory);
+  const automaticSubscription = category.trim().toLocaleLowerCase("pt-BR") === "assinaturas";
+  const creditSubscription = credit && (creditMonthly || automaticSubscription);
+  const showInstallments = parcelled && !creditSubscription;
+  const creditToday = financeDate();
   const debt = type === "payable" || type === "receivable";
   const retroactiveDebt = debt && parcelled && retroactive;
   const currentDate = localObligationDate();
@@ -39,9 +52,10 @@ export function NewMovementForm({ onSave, findPhone, onCancel, onBusy }) {
 
   async function submit(event) {
     event.preventDefault();
-    if (pending.current || (retroactiveDebt && !preview)) return;
+    if (pending.current || (retroactiveDebt && !preview) || (credit && !creditOptions.cards.length)) return;
     const form = new FormData(event.currentTarget);
     form.set("type", type);
+    if (creditSubscription) form.set("card_subscription", "on");
     pending.current = true;
     setSaving(true);
     onBusy?.(true);
@@ -58,27 +72,37 @@ export function NewMovementForm({ onSave, findPhone, onCancel, onBusy }) {
 
   return <form aria-label="Novo lançamento" className="form" onSubmit={submit}>
     <label>Tipo de lançamento
-      <select name="type" value={type} onChange={event => { if (request.current) return; setType(event.target.value); setRecurring(false); setPhone(null); setDebtor(null); setRetroactive(false); resetHistory(); }} disabled={saving || Boolean(request.current)}>
+      <select name="type" value={type} onChange={event => { if (request.current) return; setType(event.target.value); setRecurring(false); setCreditMonthly(false); setShared(false); setCustomCategory(""); setPhone(null); setDebtor(null); setRetroactive(false); resetHistory(); }} disabled={saving || Boolean(request.current)}>
         <option value="in">Entrada</option><option value="out">Saída</option>
         <option value="payable">Eu devo</option><option value="receivable">Me devem</option>
+        {ownerId && <option value="credit">Compra no cartão de crédito</option>}
       </select>
     </label>
     {type === "payable" && <label>Nome do credor<input name="counterparty" required maxLength={160}/></label>}
-    {debt && <DebtPersonField key={type} onSelect={type === "receivable" ? name => { setDebtor(name); setPhone(null); } : undefined} />}
-    <label>Descrição<input name="name" required maxLength={160} placeholder="Ex.: Venda, mercado, salário" /></label>
+    {credit && <CreditCardSelect options={creditOptions} initialCard={initialCard} />}
+    {(debt || credit) && <DebtPersonField key={type} onSelect={type === "receivable" ? name => { setDebtor(name); setPhone(null); } : undefined} />}
+    <label>Descrição<input name="name" required maxLength={160} value={description} onChange={event => setDescription(event.target.value)} placeholder={credit ? "Ex.: Netflix ou mercado" : "Ex.: Venda, mercado, salário"} /></label>
     <div className="fields">
-      <label>Categoria<input name="cat" placeholder={debt ? "Opcional" : "Automática ou digite"} maxLength={100} /></label>
+      {credit ? <label>Categoria
+        <input name="cat" list="credit-movement-categories" value={category} onChange={event => setCustomCategory(event.target.value)} placeholder="Sugestão automática ou digite" maxLength={100} />
+        <datalist id="credit-movement-categories">
+          {[...new Set(["Assinaturas", "Alimentação", "Moradia", "Transporte", "Saúde", "Educação", "Lazer", ...creditOptions.history.map(row => row.category)])].map(value => <option key={value} value={value} />)}
+        </datalist>
+      </label> : <label>Categoria<input name="cat" placeholder={debt ? "Opcional" : "Automática ou digite"} maxLength={100} /></label>}
       <label>Valor total<MoneyInput name="total" value={total} onValueChange={setTotal} required placeholder="0,00" /></label>
     </div>
     {type === "receivable" && <label>WhatsApp<input name="phone" value={phone ?? findPhone?.(debtor ?? people.find(person => person.id === defaultId)?.name ?? "") ?? ""} onChange={event => setPhone(event.target.value)} inputMode="tel" placeholder="5511999999999" /></label>}
-    <label className="installment-toggle"><input type="checkbox" checked={parcelled} disabled={recurring} onChange={event => { setParcelled(event.target.checked); setRetroactive(false); resetHistory(); }} />Parcelar este valor</label>
-    {!debt && <label className="installment-toggle"><input name="recurring" type="checkbox" checked={recurring} onChange={event => { setRecurring(event.target.checked); if (event.target.checked) setParcelled(false); }} />Movimentação recorrente mensal</label>}
-    {!debt && recurring && <label>Dia mensal do vencimento<input name="recurrence_day" type="number" min="1" max="31" defaultValue={new Date().getDate()} required /></label>}
-    {parcelled ? <div className="installment-box">
+    {credit && <label className="installment-toggle"><input type="checkbox" checked={creditSubscription} disabled={automaticSubscription}
+      onChange={event => { setCreditMonthly(event.target.checked); if (event.target.checked) setParcelled(false); }} />Assinatura recorrente mensal</label>}
+    {creditSubscription && <SubscriptionShares shared={shared} setShared={setShared} />}
+    {!creditSubscription && <label className="installment-toggle"><input type="checkbox" checked={parcelled} disabled={recurring} onChange={event => { setParcelled(event.target.checked); setRetroactive(false); resetHistory(); }} />Parcelar este valor</label>}
+    {!debt && !credit && <label className="installment-toggle"><input name="recurring" type="checkbox" checked={recurring} onChange={event => { setRecurring(event.target.checked); if (event.target.checked) setParcelled(false); }} />Movimentação recorrente mensal</label>}
+    {!debt && !credit && recurring && <label>Dia mensal do vencimento<input name="recurrence_day" type="number" min="1" max="31" defaultValue={new Date().getDate()} required /></label>}
+    {showInstallments ? <div className="installment-box">
       <label>Quantidade de parcelas<input name="installments" type="number" min="2" max="120" value={count} onChange={event => { setCount(event.target.value); resetHistory(); }} required /></label>
       <div><span>Valor estimado da parcela</span><strong>{money(regularInstallment)}</strong></div>
     </div> : <input type="hidden" name="installments" value="1" />}
-    <label>{debt ? "Primeiro vencimento" : "Data inicial"}<input name="date" type="date" required value={date} max={retroactiveDebt ? currentDate : undefined} onChange={event => { setDate(event.target.value); resetHistory(); }} /></label>
+    <label>{credit ? "Data da compra" : debt ? "Primeiro vencimento" : "Data inicial"}<input name="date" type="date" required value={credit && date > creditToday ? creditToday : date} min={creditSubscription ? creditToday.slice(0, 7) + "-01" : undefined} max={credit ? creditToday : retroactiveDebt ? currentDate : undefined} onChange={event => { setDate(event.target.value); resetHistory(); }} /></label>
     {debt && parcelled && <label className="installment-toggle"><input name="retroactive" type="checkbox" checked={retroactive} onChange={event => { setRetroactive(event.target.checked); resetHistory(); }} />Dívida retroativa</label>}
     {retroactiveDebt && <>
       <fieldset className="retroactive-installments">
@@ -97,6 +121,6 @@ export function NewMovementForm({ onSave, findPhone, onCancel, onBusy }) {
       </div>}
     </>}
     <label>Observações<textarea name="notes" /></label>
-    <div className="form-actions"><button type="button" onClick={onCancel} disabled={saving}>Cancelar</button><button className="primary" disabled={saving || (retroactiveDebt && !preview)}>{saving ? "Salvando…" : "Salvar lançamento"}</button></div>
+    <div className="form-actions"><button type="button" onClick={onCancel} disabled={saving}>Cancelar</button><button className="primary" disabled={saving || (retroactiveDebt && !preview) || (credit && !creditOptions.cards.length)}>{saving ? "Salvando…" : "Salvar lançamento"}</button></div>
   </form>;
 }
