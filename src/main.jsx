@@ -60,17 +60,20 @@ import "./bank-cards.css";
 import "./features/cards/card-management.css";
 import "./features/appearance/liquid-production.css";
 import { LiquidBrand } from "./features/appearance/LiquidBrand";
+import { SubscriptionReminders } from "./features/subscriptions/SubscriptionReminders";
+import { readSubscriptionShares } from "./features/subscriptions/subscription-rules";
+import { SubscriptionsModule } from "./features/subscriptions/SubscriptionsModule";
 import { CashFlowChart, LiquidShortcuts } from "./features/dashboard/LiquidDashboard";
 import { supabase } from "./lib/supabase";
 import ExpenseElimination from "./ExpenseElimination";
-import { DebtPeopleProvider, DebtPersonField, useDebtPeople } from "./features/debts/DebtPeople";
+import { DebtPeopleProvider, useDebtPeople } from "./features/debts/DebtPeople";
 import "./features/debts/debt-people.css";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { MoneyInput } from "./components/MoneyInput";
 import { AuthGate } from "./features/auth/AuthGate";
 import { DeliveryDiary } from "./features/deliveries/DeliveryDiary";
 import { CardForm } from "./features/cards/CardForm";
-import { CARD_TYPES, cardPurchaseModes, localCardDate, nextCardDue } from "./features/cards/card-rules";
+import { CARD_TYPES, cardPurchaseModes, localCardDate } from "./features/cards/card-rules";
 import { APP_URL, authErrorPt } from "./features/auth/auth-utils";
 import {
   acknowledgeSalaryNotifications,
@@ -99,7 +102,6 @@ import {
   formatBRLInput,
   installmentAmount,
   money,
-  monthStart,
   normalizeText,
   parseBRNumber,
   simulateDebt,
@@ -143,6 +145,7 @@ function FinanceApp({ owner }) {
     [menu, setMenu] = useState(false),
     [dark, setDark] = useState(() => localStorage.getItem("finance-theme-liquid") !== "light"),
     [modal, setModal] = useState(null),
+    [movementCard, setMovementCard] = useState(null),
     [creatingMovement, setCreatingMovement] = useState(false),
     [toast, setToast] = useState(""),
     [tx, setTx] = useState([]),
@@ -251,9 +254,10 @@ function FinanceApp({ owner }) {
   useEffect(() => {loadTransactions();const refresh=()=>loadTransactions();addEventListener("finance-data-changed",refresh);return()=>removeEventListener("finance-data-changed",refresh)}, [owner.id]);
   async function loadCustomModules(){const{data}=await fetchActiveCustomModules(owner.id);setCustomModules(data||[])}
   useEffect(()=>{loadCustomModules()},[owner.id]);
-  const visibleNav=[...nav.slice(0,7),...(profile.expense_plan_enabled!==false?[["Eliminar despesas",Target]]:[]),...(profile.streaming_enabled?[["Streamings",Play]]:[]),...customModules.map(m=>[`module:${m.id}`,Sparkles,m.name]),...nav.slice(7)];
-  function openNewMovement() {
+  const visibleNav=[...nav.slice(0,7),...(profile.expense_plan_enabled!==false?[["Eliminar despesas",Target]]:[]),["Assinaturas",Play],...customModules.map(m=>[`module:${m.id}`,Sparkles,m.name]),...nav.slice(7)];
+  function openNewMovement(cardId) {
     if (creatingMovement) return;
+    setMovementCard(typeof cardId === "string" ? cardId : null);
     setPage("Movimentações");
     setModal("transaction");
     supabase.from("debtor_contacts").select("normalized_name,phone").eq("owner_id", owner.id)
@@ -269,8 +273,39 @@ function FinanceApp({ owner }) {
     const count = Number(f.get("installments") || 1);
     const monthly = installmentAmount(total, count);
     const date = f.get("date");
-    if (!name || !date || !["in", "out", "payable", "receivable"].includes(typeKey) || !Number.isFinite(total) || total <= 0 || !Number.isInteger(count) || count < 1 || count > 120 || Math.round(total * 100) < count) {
+    if (!name || !date || !["in", "out", "payable", "receivable", "credit"].includes(typeKey) || !Number.isFinite(total) || total <= 0 || !Number.isInteger(count) || count < 1 || count > 120 || Math.round(total * 100) < count) {
       notify("Confira a descrição, o valor e a quantidade de parcelas."); return false;
+    }
+    if (typeKey === "credit") {
+      const cardId = f.get("card_id");
+      const responsible = people.find(person => person.active && person.id === f.get("responsible_id"));
+      const recurring = f.get("card_subscription") === "on";
+      const shared = recurring && f.get("shared_subscription") === "on";
+      const participants = shared ? readSubscriptionShares(f, total) : [];
+      if (!cardId || !responsible) {
+        notify("Selecione um cartão de crédito e o responsável pela compra.");
+        return false;
+      }
+      if (!participants) {
+        notify("Confira os nomes, os números de WhatsApp e os valores. A soma das partes deve caber no total da assinatura.");
+        return false;
+      }
+      const { error } = await supabase.rpc("register_credit_movement", {
+        p_id: id,
+        p_details: {
+          card_id: cardId, responsible_id: responsible.id, name, notes, total, installments: count, date,
+          category: String(f.get("cat") || "").trim() || suggestCategory(name, "expense").category,
+          recurring, shared, participants, payment_day: shared ? Number(f.get("share_due_day")) : 31,
+        },
+      });
+      if (error) {
+        notify(error.code === "23514" ? error.message : "Não foi possível confirmar a compra. Tente novamente neste formulário.");
+        return error.code === "23514" ? false : undefined;
+      }
+      setModal(null);
+      window.dispatchEvent(new Event("finance-data-changed"));
+      notify(recurring ? "Compra e assinatura mensal cadastradas." : "Compra registrada no cartão de crédito.");
+      return true;
     }
     if (typeKey === "payable" || typeKey === "receivable") {
       const responsible = people.find(person => person.active && person.id === f.get("responsible_id"));
@@ -351,7 +386,7 @@ function FinanceApp({ owner }) {
   }
   const appName = profile.app_name || "Finance Hub";
   const openPage = (name) => { setPage(name); setMenu(false); setProfileMenu(false); };
-  const topItems = new Set(["Início", "Movimentações", "Cartões", "Me devem", "Eu devo", "Relatórios", "Reserva Alencar", "Entregas"]);
+  const topItems = new Set(["Início", "Movimentações", "Cartões", "Me devem", "Eu devo", "Relatórios", "Reserva Alencar", "Entregas", "Assinaturas"]);
   const accent = profile.app_color && profile.app_color.toLowerCase() !== "#6445ed" ? profile.app_color : "#319cff";
   return (
     <div className={dark ? "app liquid-production dark" : "app liquid-production"} style={{ "--violet": accent, "--user-bg": profile.background_color || "#f6f8fc" }}>
@@ -459,7 +494,7 @@ function FinanceApp({ owner }) {
               refresh={loadTransactions}
             />
           ) : page === "Cartões" ? (
-            <CardsModule owner={owner} notify={notify} ask={ask} />
+            <CardsModule owner={owner} notify={notify} ask={ask} openCredit={openNewMovement} />
           ) : page === "Relatórios" ? (
             <ReportsModule key={owner.id} ownerId={owner.id} />
           ) : page === "Entregas" ? (
@@ -468,8 +503,8 @@ function FinanceApp({ owner }) {
             <ExpenseElimination owner={owner} notify={notify} ask={ask}/>
           ) : page === "Inteligência" ? (
             <FinancialIntelligence owner={owner} tx={tx} notify={notify} refresh={loadTransactions} ask={ask}/>
-          ) : page === "Streamings" ? (
-            <StreamingsModule owner={owner} notify={notify}/>
+          ) : page === "Assinaturas" ? (
+            <SubscriptionsModule ownerId={owner.id} notify={notify} renderStreamingAccess={profile.streaming_enabled ? subscriptions => <StreamingAccessBeta owner={owner} subscriptions={subscriptions} notify={notify} /> : undefined} />
           ) : page === "Reserva Alencar" ? (
             <ReserveModule key={owner.id} ownerId={owner.id} notify={notify} onOpenDebtPlan={()=>setPage("Eliminar despesas")}>
               <SavedInvestments owner={owner} notify={notify} />
@@ -494,7 +529,7 @@ function FinanceApp({ owner }) {
         </div>
       </main>
       {modal === "transaction" && (
-        <Modal title="Novo lançamento" close={() => !creatingMovement && setModal(null)}><NewMovementForm onSave={addTx} findPhone={findDebtorPhone} onCancel={() => setModal(null)} onBusy={setCreatingMovement} /></Modal>
+        <Modal title="Novo lançamento" close={() => !creatingMovement && setModal(null)}><NewMovementForm ownerId={owner.id} initialCard={movementCard} suggestCreditCategory={name => suggestCategory(name, "expense").category} onSave={addTx} findPhone={findDebtorPhone} onCancel={() => setModal(null)} onBusy={setCreatingMovement} /></Modal>
       )}
       {modal === "notifications" && (
         <Modal title="Central de notificações" close={() => setModal(null)}>
@@ -679,6 +714,7 @@ function Dashboard({ owner, setPage, tx }) {
   );
   return (
     <>
+      <SubscriptionReminders ownerId={owner.id} onOpen={() => setPage("Assinaturas")} />
       <section className="liquid-dash-hero">
         <div className="balance">
           <div><span>Saldo disponível</span><strong>{money(balance)}</strong></div>
@@ -1274,8 +1310,7 @@ function bankCardTheme(bank){
   return"custom";
 }
 const maskedCardNumber=id=>`••••  ••••  ••••  ${String(id||"0000").replace(/[^a-z0-9]/gi,"").slice(-4).toUpperCase().padStart(4,"0")}`;
-function CardsModule({ owner, notify, ask }) {
-  const { people } = useDebtPeople();
+function CardsModule({ owner, notify, ask, openCredit }) {
   const [cards, setCards] = useState([]),
     [purchases, setPurchases] = useState([]),
     [debits, setDebits] = useState([]),
@@ -1285,7 +1320,6 @@ function CardsModule({ owner, notify, ask }) {
     [showArchived, setShowArchived] = useState(false),
     [purchaseOpen, setPurchaseOpen] = useState(false),
     [purchaseTotal, setPurchaseTotal] = useState(""),
-    [purchaseCount, setPurchaseCount] = useState(1),
     [purchaseCardId,setPurchaseCardId]=useState(""),
     [purchaseMode, setPurchaseMode] = useState("credit"),
     [selectedCardId, setSelectedCardId] = useState(null);
@@ -1372,7 +1406,6 @@ function CardsModule({ owner, notify, ask }) {
   function closePurchase() {
     setPurchaseOpen(false);
     setPurchaseTotal("");
-    setPurchaseCount(1);
     debitRequest.current = null;
   }
 
@@ -1382,28 +1415,16 @@ function CardsModule({ owner, notify, ask }) {
     const name = String(f.get("description")).trim(), total = parseBRNumber(purchaseTotal);
     if (!mode || !name || !Number.isFinite(total) || total <= 0) return notify("Informe uma compra e um valor válidos.");
     return runMutation(async () => {
-      if (mode === "debit") {
-        if (debitRequest.current && debitRequest.current.cardId !== chosen.id) return notify("Confira a compra anterior antes de trocar o cartão.");
-        debitRequest.current ??= { id: crypto.randomUUID(), cardId: chosen.id };
-        const { error } = await supabase.rpc("register_card_debit", {
-          p_card_id: chosen.id, p_transaction_id: debitRequest.current.id, p_name: name, p_amount: total, p_date: f.get("purchase_date"),
-        });
-        if (error) return notify("Não foi possível confirmar a compra. Confira os dados e tente novamente neste formulário.");
-        dispatchEvent(new Event("finance-data-changed"));
-        notify("Compra no débito registrada como despesa paga.");
-      } else {
-        if (debitRequest.current) return notify("Confira se o débito anterior foi registrado antes de iniciar outra compra.");
-        const count = Number(purchaseCount), due = nextCardDue(chosen);
-        const responsible = people.find(row => row.active && row.id === f.get("responsible_id"));
-        if (!responsible) return notify("Selecione o responsável pela dívida.");
-        if (!due) return notify("Edite o cartão e informe o vencimento da fatura antes de registrar uma compra.");
-        const monthly = installmentAmount(total, count);
-        const { error } = await supabase.from("card_purchases").insert({ owner_id: owner.id, card_id: chosen.id,
-          description: name, purchased_by: responsible.name, responsible_id: responsible.id, total_amount: total,
-          installment_count: count, installment_amount: monthly, first_due_date: due });
-        if (error) return notify("Não foi possível cadastrar a compra no crédito.");
-        notify(`Compra cadastrada: ${count}x de ${money(monthly)}`);
-      }
+      if (mode !== "debit") return;
+      debitRequest.current ??= { id: crypto.randomUUID(), cardId: chosen.id };
+      if (debitRequest.current.cardId !== chosen.id) return notify("Confira a compra anterior antes de trocar o cartão.");
+      const { error } = await supabase.rpc("register_card_debit", {
+        p_card_id: chosen.id, p_transaction_id: debitRequest.current.id,
+        p_name: name, p_amount: total, p_date: f.get("purchase_date"),
+      });
+      if (error) return notify("Não foi possível confirmar a compra. Confira os dados e tente novamente neste formulário.");
+      dispatchEvent(new Event("finance-data-changed"));
+      notify("Compra no débito registrada como despesa paga.");
       closePurchase();
       await load();
     });
@@ -1438,13 +1459,16 @@ function CardsModule({ owner, notify, ask }) {
       {purchaseOpen && chosen && <form className="inline-form" onSubmit={addPurchase}>
         <label>Cartão<select value={chosen.id} onChange={e => setPurchaseCardId(e.target.value)} disabled={busy} required>{activeCards.map(c => <option value={c.id} key={c.id}>{c.name} · {c.bank}</option>)}</select></label>
         <label>Forma de pagamento<select value={mode} onChange={e => setPurchaseMode(e.target.value)} disabled={busy || purchaseModes.length < 2}>{purchaseModes.map(value => <option value={value} key={value}>{CARD_TYPES[value]}</option>)}</select></label>
-        <label>Compra<input name="description" maxLength={160} required /></label>
-        <label>Valor total<MoneyInput value={purchaseTotal} onValueChange={setPurchaseTotal} required /></label>
-        {mode === "credit" ? <><DebtPersonField />
-          <label>Parcelas<input type="number" min="1" max="120" value={purchaseCount} onChange={e => setPurchaseCount(e.target.value)} required /><small>Parcela mensal: {money((parseBRNumber(purchaseTotal) || 0) / Number(purchaseCount || 1))}</small></label>
-          <label>Vencimento da fatura<input value={nextCardDue(chosen)} readOnly /></label>
-        </> : <><label>Data da compra<input name="purchase_date" type="date" defaultValue={localCardDate()} required /></label><p>O valor será lançado à vista em Movimentações, como despesa paga.</p></>}
-        <div className="form-actions"><button type="button" onClick={closePurchase} disabled={busy}>Cancelar</button><button className="primary" disabled={busy}>Salvar compra</button></div>
+        {mode === "credit" ? <div className="form-actions">
+          <button type="button" onClick={closePurchase} disabled={busy}>Cancelar</button>
+          <button type="button" className="primary" onClick={() => openCredit(chosen.id)} disabled={busy || Boolean(debitRequest.current)}>Cadastrar compra no crédito</button>
+        </div> : <>
+          <label>Compra<input name="description" maxLength={160} required /></label>
+          <label>Valor total<MoneyInput value={purchaseTotal} onValueChange={setPurchaseTotal} required /></label>
+          <label>Data da compra<input name="purchase_date" type="date" defaultValue={localCardDate()} required /></label>
+          <p>O valor será lançado à vista em Movimentações, como despesa paga.</p>
+          <div className="form-actions"><button type="button" onClick={closePurchase} disabled={busy}>Cancelar</button><button className="primary" disabled={busy}>Salvar compra</button></div>
+        </>}
       </form>}
       <div className="cards-grid">
         {visibleCards.map((c) => (
@@ -1508,23 +1532,6 @@ function FinancialIntelligence({owner,tx,notify,refresh,ask}){
   
   </div>
 }
-function StreamingsModule({owner,notify}){
-  const[subscriptions,setSubscriptions]=useState([]),[charges,setCharges]=useState([]),[editing,setEditing]=useState(null),[open,setOpen]=useState(false),[retroOpen,setRetroOpen]=useState(false),[retroSubscriptionId,setRetroSubscriptionId]=useState(""),[shared,setShared]=useState(false),[participants,setParticipants]=useState([{name:"",phone:"",amount:""}]);
-  const reference=monthStart(),months=Array.from({length:4},(_,i)=>{const d=new Date();d.setMonth(d.getMonth()-(3-i));return monthStart(d)}),retroSubscription=subscriptions.find(item=>item.id===retroSubscriptionId),retroParticipants=retroSubscription?.participants||[];
-  async function load(){const[{data:s},{data:c}]=await Promise.all([supabase.from("subscriptions").select("*").eq("owner_id",owner.id).order("created_at",{ascending:false}),supabase.from("subscription_charges").select("*,subscriptions(name)").eq("owner_id",owner.id).order("reference_month",{ascending:false})]);setSubscriptions(s||[]);setCharges(c||[])}
-  useEffect(()=>{load()},[owner.id]);
-  function addParticipant(){setParticipants(v=>[...v,{name:"",phone:"",amount:""}])}function updateParticipant(index,key,value){setParticipants(v=>v.map((p,i)=>i===index?{...p,[key]:value}:p))}function removeParticipant(index){setParticipants(v=>v.filter((_,i)=>i!==index))}
-  function startEdit(subscription){setEditing(subscription);setShared(subscription.is_shared);setParticipants(subscription.participants?.length?subscription.participants.map(p=>({...p,amount:formatBRLInput(p.amount)})):[{name:"",phone:"",amount:""}]);setOpen(true)}
-  function close(){setOpen(false);setEditing(null);setShared(false);setParticipants([{name:"",phone:"",amount:""}])}
-  async function save(e){e.preventDefault();const f=new FormData(e.currentTarget),clean=shared?participants.filter(p=>p.name.trim()).map(p=>({name:p.name.trim(),phone:p.phone.replace(/\D/g,""),amount:parseBRNumber(p.amount)})):[],payload={owner_id:owner.id,name:f.get("name"),amount:parseBRNumber(f.get("amount")),due_day:Number(f.get("due_day")),is_shared:shared,participants:clean,active:true,updated_at:new Date().toISOString()};let subscription;if(editing){const{data,error}=await supabase.from("subscriptions").update(payload).eq("id",editing.id).eq("owner_id",owner.id).select().single();if(error)return notify("Não foi possível atualizar o streaming.");subscription=data}else{const{data,error}=await supabase.from("subscriptions").insert(payload).select().single();if(error)return notify("Não foi possível salvar o streaming.");subscription=data}if(shared){const now=new Date(),last=new Date(now.getFullYear(),now.getMonth()+1,0).getDate(),due=`${reference.slice(0,8)}${String(Math.min(payload.due_day,last)).padStart(2,"0")}`;for(const person of clean)await supabase.from("subscription_charges").upsert({owner_id:owner.id,subscription_id:subscription.id,participant_name:person.name,phone:person.phone,amount:person.amount,reference_month:reference,due_date:due,status:new Date(due+"T23:59:59")<new Date()?"overdue":"pending",updated_at:new Date().toISOString()},{onConflict:"subscription_id,participant_name,reference_month"})}close();await load();notify(editing?"Streaming atualizado.":"Streaming cadastrado.")}
-  function openRetroactive(){const available=subscriptions.find(item=>item.is_shared&&item.participants?.length);if(!available)return notify("Cadastre primeiro uma assinatura compartilhada e seus participantes.");setRetroSubscriptionId(available.id);setRetroOpen(true)}
-  async function saveRetroactive(e){e.preventDefault();const f=new FormData(e.currentTarget),subscription=subscriptions.find(item=>item.id===f.get("subscription_id")),participant=subscription?.participants?.find(item=>item.name===f.get("participant_name")),startValue=String(f.get("start_month")||""),through=f.get("through_current")==="on",override=parseBRNumber(f.get("amount"));if(!subscription||!participant||!/^\d{4}-\d{2}$/.test(startValue))return notify("Preencha a assinatura, a pessoa e o mês inicial.");const amount=Number.isFinite(override)&&override>0?override:Number(participant.amount);if(!Number.isFinite(amount)||amount<=0)return notify("Informe um valor válido para a cobrança.");const start=new Date(startValue+"-01T12:00:00"),current=new Date(reference+"T12:00:00");if(start>current)return notify("O mês inicial não pode ser posterior ao mês atual.");const end=through?current:start,refs=[];for(let cursor=new Date(start);cursor<=end&&refs.length<60;cursor.setMonth(cursor.getMonth()+1))refs.push(monthStart(cursor));const{data:existing,error:readError}=await supabase.from("subscription_charges").select("reference_month").eq("owner_id",owner.id).eq("subscription_id",subscription.id).eq("participant_name",participant.name).in("reference_month",refs);if(readError)return notify("Não foi possível verificar as cobranças existentes.");const existingSet=new Set((existing||[]).map(item=>item.reference_month)),today=new Date(),rows=refs.filter(month=>!existingSet.has(month)).map(month=>{const base=new Date(month+"T12:00:00"),lastDay=new Date(base.getFullYear(),base.getMonth()+1,0).getDate(),dueDate=`${month.slice(0,8)}${String(Math.min(Number(subscription.due_day||1),lastDay)).padStart(2,"0")}`;return{owner_id:owner.id,subscription_id:subscription.id,participant_name:participant.name,phone:participant.phone||null,amount,reference_month:month,due_date:dueDate,status:new Date(dueDate+"T23:59:59")<today?"overdue":"pending",updated_at:new Date().toISOString()}});if(rows.length){const{error}=await supabase.from("subscription_charges").insert(rows);if(error)return notify("Não foi possível salvar as cobranças retroativas.")}setRetroOpen(false);await load();notify(rows.length?`${rows.length} cobrança(s) retroativa(s) adicionada(s).`:"As cobranças desse período já estavam cadastradas.")}
-  async function pay(charge){const{error}=await supabase.from("subscription_charges").update({status:"paid",paid_at:new Date().toISOString(),updated_at:new Date().toISOString()}).eq("id",charge.id).eq("owner_id",owner.id);if(error)return notify("Não foi possível registrar o pagamento.");await load();notify("Pagamento registrado.")}
-  function chargeWhatsApp(personCharges){const current=personCharges.filter(c=>c.status!=="paid"&&c.status!=="cancelled"),phone=(current[0]?.phone||"").replace(/\D/g,""),total=current.reduce((sum,c)=>sum+Number(c.amount),0),items=current.map(c=>`${c.subscriptions?.name||"Streaming"} · ${new Date(c.reference_month+"T12:00").toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}: ${money(Number(c.amount))}`).join("\n");if(!phone)return notify("Cadastre o WhatsApp desta pessoa.");window.open(`https://wa.me/${phone}?text=${encodeURIComponent(`Olá, ${current[0]?.participant_name}! Segue o resumo das assinaturas compartilhadas em aberto:\n\n${items}\n\nTotal: ${money(total)}`)}`,"_blank","noopener,noreferrer")}
-  const people=Object.values(charges.reduce((acc,c)=>{const key=c.participant_name.toLocaleUpperCase("pt-BR");(acc[key]??={name:c.participant_name,rows:[]}).rows.push(c);return acc},{}));
-  return <div className="streaming-page"><div className="page-head"><div><h2>Streamings</h2><p>Gerencie assinaturas e cobranças compartilhadas.</p></div><div className="page-actions"><button onClick={openRetroactive}><CalendarDays/>Cobrança retroativa</button><button className="primary" onClick={()=>setOpen(true)}><Plus/>Nova assinatura</button></div></div>{open&&<form className="inline-form streaming-form" onSubmit={save}><div className="modal-head wide"><div><h2>{editing?"Editar streaming":"Novo streaming"}</h2><p>Cadastre a assinatura e quem divide o pagamento.</p></div><button type="button" onClick={close}><X/></button></div><label>Nome<input name="name" defaultValue={editing?.name||""} placeholder="Netflix, Spotify..." required/></label><label>Valor total<MoneyInput name="amount" defaultValue={editing?.amount} placeholder="55,90" required/></label><label>Dia do vencimento<input name="due_day" type="number" min="1" max="31" defaultValue={editing?.due_day||10} required/></label><label className="setting-row share-toggle"><span><strong>Divide com alguém?</strong><small>Crie cobranças mensais individuais</small></span><input type="checkbox" checked={shared} onChange={e=>setShared(e.target.checked)}/></label>{shared&&<div className="streaming-participants wide"><div className="participant-title"><strong>Participantes</strong><button type="button" onClick={addParticipant}><Plus/>Adicionar pessoa</button></div>{participants.map((p,i)=><div className="participant-row" key={i}><label>Nome<input value={p.name} onChange={e=>updateParticipant(i,"name",e.target.value)} required/></label><label>WhatsApp<input value={p.phone} onChange={e=>updateParticipant(i,"phone",e.target.value)} placeholder="5511999999999" required/></label><label>Valor<MoneyInput value={p.amount} onValueChange={v=>updateParticipant(i,"amount",v)} placeholder="19,90" required/></label>{participants.length>1&&<button type="button" onClick={()=>removeParticipant(i)}><X/></button>}</div>)}</div>}<div className="form-actions wide"><button type="button" onClick={close}>Cancelar</button><button className="primary">{editing?"Salvar alterações":"Salvar streaming"}</button></div></form>}{retroOpen&&<form className="inline-form retroactive-charge-form" onSubmit={saveRetroactive}><div className="modal-head wide"><div><h2>Adicionar cobrança retroativa</h2><p>Registre meses anteriores que ainda estão em aberto.</p></div><button type="button" onClick={()=>setRetroOpen(false)}><X/></button></div><label>Streaming<select name="subscription_id" value={retroSubscriptionId} onChange={e=>setRetroSubscriptionId(e.target.value)} required>{subscriptions.filter(item=>item.is_shared&&item.participants?.length).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>Pessoa<select name="participant_name" required><option value="">Selecione</option>{retroParticipants.map(person=><option key={person.name} value={person.name}>{person.name}</option>)}</select></label><label>Mês inicial<input name="start_month" type="month" max={reference.slice(0,7)} defaultValue={reference.slice(0,7)} required/></label><label>Valor mensal opcional<MoneyInput name="amount" placeholder="Usar valor cadastrado"/></label><label className="setting-row wide"><span><strong>Gerar até o mês atual</strong><small>Inclui automaticamente todos os meses em aberto desde o mês inicial</small></span><input name="through_current" type="checkbox" defaultChecked/></label><div className="form-actions wide"><button type="button" onClick={()=>setRetroOpen(false)}>Cancelar</button><button className="primary">Adicionar cobranças</button></div></form>}<div className="streaming-subscriptions">{subscriptions.map(s=><article key={s.id}><span><Play/></span><div><small>ASSINATURA</small><h3>{s.name}</h3><p>Vence dia {s.due_day} · {s.participants?.length||0} participante(s)</p></div><strong>{money(Number(s.amount))}</strong><button onClick={()=>startEdit(s)} aria-label={`Editar ${s.name}`}><Settings/>Editar</button></article>)}{!subscriptions.length&&<EmptyState text="Nenhum streaming cadastrado."/>}</div><div className="streaming-people"><h2>Cobranças por pessoa</h2>{people.map(person=><article key={person.name}><div className="stream-person-head"><span>{person.name[0]}</span><div><h3>{person.name}</h3><small>{person.rows.filter(c=>c.status!=="paid").length} cobrança(s) em aberto</small></div><strong>{money(person.rows.filter(c=>c.status!=="paid"&&c.status!=="cancelled").reduce((a,c)=>a+Number(c.amount),0))}</strong></div><div className="stream-charge-list">{person.rows.map(c=><div key={c.id}><span><b>{c.subscriptions?.name}</b><small>{new Date(c.reference_month+"T12:00").toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</small></span><strong>{money(Number(c.amount))}</strong><i className={c.status}>{({pending:"Pendente",paid:"Pago",overdue:"Atrasado",cancelled:"Cancelado"})[c.status]}</i><button disabled={c.status==="paid"} onClick={()=>pay(c)}><Check/>{c.status==="paid"?"Pago":"Pagar"}</button></div>)}</div><button className="whatsapp" onClick={()=>chargeWhatsApp(person.rows)}><Send/>Cobrar pelo WhatsApp</button></article>)}</div><StreamingAccessBeta owner={owner} subscriptions={subscriptions} notify={notify}/><div className="streaming-history"><div><h2>Histórico geral</h2><p>Comparativo dos três meses anteriores e do mês atual.</p></div><section>{months.map(month=>{const rows=charges.filter(c=>c.reference_month===month),paid=rows.filter(c=>c.status==="paid").reduce((a,c)=>a+Number(c.amount),0),open=rows.filter(c=>c.status!=="paid"&&c.status!=="cancelled").reduce((a,c)=>a+Number(c.amount),0);return <article key={month}><small>{new Date(month+"T12:00").toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</small><strong>{money(paid+open)}</strong><span>Pago {money(paid)}</span><span>Em aberto {money(open)}</span></article>})}</section></div></div>
-}
-
 function AccessDetailsModal({detail,profiles,devices,events,onClose}){
   const profile=profiles.find(item=>item.id===detail.profileId),allDevices=devices.filter(item=>item.profile_id===detail.profileId),profileEvents=events.filter(item=>item.profile_id===detail.profileId),items=detail.type==="active"?allDevices.filter(item=>item.status!=="blocked"):allDevices;
   const eventLabels={residence_update_request:"Atualização de residência",temporary_access_code:"Código temporário",unknown_access:"Acesso desconhecido",profile_blocked:"Perfil bloqueado"};
@@ -1619,7 +1626,7 @@ function SettingsModule({ owner, modules, reloadModules, onUpdate, dark, setDark
             onChange={(e) => setDark(e.target.checked)}
           />
         </label>
-        <label className="setting-row"><span><strong>Ativar Streamings</strong><small>Adiciona a gestão de assinaturas compartilhadas ao menu lateral</small></span><input type="checkbox" checked={streamingEnabled} onChange={e=>setStreamingEnabled(e.target.checked)}/></label>
+        <label className="setting-row"><span><strong>Ativar perfis de streaming</strong><small>Exibe perfis e aparelhos na aba Assinaturas</small></span><input type="checkbox" checked={streamingEnabled} onChange={e=>setStreamingEnabled(e.target.checked)}/></label>
         <label className="setting-row"><span><strong>Ativar Eliminação de despesas</strong><small>Mostra ou remove o módulo do menu sem apagar os dados</small></span><input type="checkbox" checked={expensePlanEnabled} onChange={e=>setExpensePlanEnabled(e.target.checked)}/></label>
         <label className="setting-row"><span><strong>Fechamento mensal automático</strong><small>Prepara o arquivo do mês anterior e solicita o download no próximo acesso</small></span><input type="checkbox" checked={closureMode==="automatic"} onChange={e=>{setClosureMode(e.target.checked?"automatic":"manual");if(e.target.checked)setDestinationOpen(true)}}/></label>
         {destinationOpen&&<div className="destination-picker"><div><strong>Onde deseja salvar os fechamentos?</strong><small>Serviços em nuvem precisam ser conectados antes do primeiro envio.</small></div>{[["local","Neste dispositivo"],["google_drive","Google Drive"],["onedrive","OneDrive"]].map(([value,label])=><button type="button" className={closureDestination===value?"selected":""} onClick={()=>setClosureDestination(value)} key={value}><Download/>{label}{closureDestination===value&&<Check/>}</button>)}<button type="button" className="primary" onClick={()=>setDestinationOpen(false)}>Confirmar local</button></div>}

@@ -42,16 +42,17 @@ const expectedFiles = [
   '20261213113420_retroactive_obligation_schedule.sql',
   '20261219134013_salary_fifth_business_day.sql',
   '20261219145138_reserve_manual_contributions.sql',
+  '20261220164602_credit_card_subscriptions.sql',
 ];
 const expected = {
-  migrations: 38,
+  migrations: 39,
   tables: 30,
-  columns: 315,
-  constraints: 170,
-  indexes: 79,
+  columns: 324,
+  constraints: 178,
+  indexes: 83,
   policies: 58,
   triggers: 32,
-  functions: 29,
+  functions: 31,
 };
 
 const bootstrap = `
@@ -438,6 +439,9 @@ await db.exec(deliveryChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWN
 const cardChecks = await readFile(new URL('../supabase/tests/issue_30_cards.sql', import.meta.url), 'utf8');
 await db.exec(cardChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B__', ownerB));
 
+const subscriptionChecks = await readFile(new URL('../supabase/tests/credit_card_subscriptions.sql', import.meta.url), 'utf8');
+await db.exec(subscriptionChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B__', ownerB));
+
 const retroactiveChecks = await readFile(new URL('../supabase/tests/issue_41_retroactive_obligations.sql', import.meta.url), 'utf8');
 await db.exec(retroactiveChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B__', ownerB));
 
@@ -472,3 +476,5 @@ console.log('OK: cadastro, arquivamento, exclusão protegida e compras no débit
 console.log('OK: dívidas retroativas sem caixa, com integridade de parcelas e isolamento por conta validadas.');
 console.log('OK: aportes avulsos atômicos, idempotentes, com saída protegida e isolamento por conta.');
 await db.close();
+
+console.log('OK: compras e rateio mensal atômicos, repetição segura, baixa preservada e isolamento entre contas.');

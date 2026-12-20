@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, expect, it, vi } from "vitest";
 
 const mounted = vi.hoisted(() => ({ element: null }));
-const database = vi.hoisted(() => ({ writes: [], transactions: [] }));
+const database = vi.hoisted(() => ({ writes: [], transactions: [], cards: [], charges: [], registrations: [] }));
 vi.mock("react-dom/client", async (importOriginal) => {
   const original = await importOriginal();
   return {
@@ -17,14 +17,28 @@ vi.mock("../src/features/auth/AuthGate", () => ({
 }));
 vi.mock("../src/lib/supabase", () => ({
   supabase: {
-    rpc: async () => ({ data: 0 }),
+    rpc: async (name, args) => {
+      if (name === "register_credit_movement") database.registrations.push(args);
+      return { data: 0 };
+    },
     from: table => {
       const query = {};
       let pending = null;
-      for (const name of ["select", "eq", "neq", "in", "is", "gte", "lte", "limit", "order", "range"]) query[name] = () => query;
+      let targetId;
+      let chargeUpdate;
+      for (const name of ["select", "neq", "in", "is", "gte", "lte", "limit", "order", "range", "not"]) query[name] = () => query;
       query.upsert = row => { pending = row; database.writes.push({ table, row }); return query; };
-      query.maybeSingle = async () => ({ data: pending ? { id: pending.id } : null, error: null });
-      query.then = resolve => Promise.resolve({ data: table === "transactions" ? database.transactions : table === "debt_people" ? [{ id: "holder", name: "Pessoa teste", active: true, is_default: true }] : [], count: 0, error: null }).then(resolve);
+      query.eq = (key, value) => { if (key === "id") targetId = value; return query; };
+      query.update = changes => { chargeUpdate = changes; return query; };
+      query.maybeSingle = async () => {
+        if (table === "subscription_charges" && chargeUpdate) {
+          const charge = database.charges.find(row => row.id === targetId);
+          if (charge) Object.assign(charge, chargeUpdate);
+          return { data: charge ? { id: charge.id } : null, error: null };
+        }
+        return { data: pending ? { id: pending.id } : null, error: null };
+      };
+      query.then = resolve => Promise.resolve({ data: table === "transactions" ? database.transactions : table === "cards" ? database.cards : table === "subscription_charges" ? database.charges : table === "debt_people" ? [{ id: "holder", name: "Pessoa teste", active: true, is_default: true }] : [], count: 0, error: null }).then(resolve);
       return query;
     },
   },
@@ -35,6 +49,9 @@ import "../src/main";
 beforeEach(() => {
   database.writes.length = 0;
   database.transactions = [];
+  database.cards = [];
+  database.charges = [];
+  database.registrations = [];
 });
 
 it("abre a Central de Salário pelo atalho do cabeçalho sem salvar configurações", async () => {
@@ -100,7 +117,7 @@ it("oferece o menu superior no PC e mantém os módulos em Mais no celular", asy
   expect(screen.queryByRole("complementary")).not.toBeInTheDocument();
 });
 
-it("mantém Eu devo e Me devem para gestão e abre o cadastro de quatro tipos só em Movimentações", async () => {
+it("mantém Eu devo e Me devem para gestão e abre o cadastro de cinco tipos só em Movimentações", async () => {
   render(mounted.element);
   const desktop = within(screen.getByRole("navigation", { name: "Menu superior" }));
   for (const [page, heading] of [["Me devem", "Total a receber"], ["Eu devo", "Total que eu devo"]]) {
@@ -113,7 +130,7 @@ it("mantém Eu devo e Me devem para gestão e abre o cadastro de quatro tipos s�
   fireEvent.click(screen.getAllByRole("button", { name: "Novo lançamento" }).at(-1));
   const form = within(screen.getByRole("form", { name: "Novo lançamento" }));
   expect(within(form.getByLabelText("Tipo de lançamento")).getAllByRole("option").map(option => option.textContent))
-    .toEqual(["Entrada", "Saída", "Eu devo", "Me devem"]);
+    .toEqual(["Entrada", "Saída", "Eu devo", "Me devem", "Compra no cartão de crédito"]);
 });
 
 it.each([
@@ -170,4 +187,65 @@ it.each(["payable", "receivable"])("registra retroativo em %s sem dar baixa no m
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("cadastra Netflix no crédito com duas pessoas e sugere a categoria recorrente", async () => {
+  database.cards = [{ id: "credit-card", name: "Meu cartão", bank: "Banco", active: true, card_type: "credit", closing_day: 3, due_day: 10 }];
+  render(mounted.element);
+  fireEvent.click(within(screen.getByRole("heading", { level: 1 }).closest("header")).getByRole("button", { name: "Nova movimentação", exact: true }));
+  const form = within(screen.getByRole("form", { name: "Novo lançamento" }));
+  fireEvent.change(form.getByLabelText("Tipo de lançamento"), { target: { value: "credit" } });
+  fireEvent.change(await form.findByLabelText("Cartão de crédito"), { target: { value: "credit-card" } });
+  fireEvent.change(form.getByLabelText("Descrição"), { target: { value: "Netflix" } });
+  expect(form.getByLabelText("Categoria")).toHaveValue("Assinaturas");
+  expect(form.getByLabelText("Assinatura recorrente mensal")).toBeChecked();
+  fireEvent.change(form.getByLabelText("Valor total"), { target: { value: "5590" } });
+  fireEvent.click(form.getByLabelText("Assinatura dividida"));
+  fireEvent.click(form.getByRole("button", { name: "Adicionar pessoa" }));
+  for (const [index, name] of ["Ana", "Bia"].entries()) {
+    fireEvent.change(form.getAllByLabelText("Nome", { exact: true })[index], { target: { value: name } });
+    fireEvent.change(form.getAllByLabelText("WhatsApp", { exact: true })[index], { target: { value: "1199999999" + index } });
+    fireEvent.change(form.getAllByLabelText("Valor da parte")[index], { target: { value: "1500" } });
+  }
+  await waitFor(() => expect(form.getByLabelText("Responsável pela dívida")).toHaveValue("holder"));
+  fireEvent.click(form.getByRole("button", { name: "Salvar lançamento" }));
+  await waitFor(() => expect(database.registrations).toHaveLength(1));
+  expect(database.registrations[0].p_details).toMatchObject({
+    card_id: "credit-card", total: 55.9, category: "Assinaturas", recurring: true, shared: true,
+    installments: 1, payment_day: 31, participants: [
+      { name: "Ana", phone: "55" + "1199999999" + "0", amount: 15 },
+      { name: "Bia", phone: "55" + "1199999999" + "1", amount: 15 },
+    ],
+  });
+  expect(database.writes).toEqual([]);
+});
+
+it("mostra somente as pendências no fim do mês e abre Assinaturas pelo aviso", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-28T15:00:00Z"));
+  try {
+    const details = { amount: 15, reference_month: "2026-12-01", due_date: "2026-12-31", subscriptions: { name: "Netflix" } };
+    database.charges = [
+      { ...details, id: "pending", status: "pending", participant_name: "Ana", phone: "11999999990" },
+      { ...details, id: "paid", status: "paid", participant_name: "Bia" },
+    ];
+    render(mounted.element);
+    const reminder = within(await screen.findByRole("region", { name: "Pendências de assinaturas" }));
+    expect(reminder.getByText(/Ana · Netflix/)).toBeVisible();
+    expect(reminder.queryByText(/Bia/)).not.toBeInTheDocument();
+    fireEvent.click(reminder.getByRole("button", { name: "Abrir Assinaturas" }));
+    expect(await screen.findByRole("heading", { name: "Cobranças por pessoa" })).toBeVisible();
+    expect(await screen.findByText("Pago", { exact: true })).toBeVisible();
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Cobrar pelo WhatsApp" }));
+      const [url] = open.mock.calls[0];
+      expect(new URL(url).pathname).toBe("/5511999999990");
+      expect(new URL(url).searchParams.get("text")).toContain("Netflix");
+    } finally { open.mockRestore(); }
+    fireEvent.click(screen.getByRole("button", { name: "Marcar como pago" }));
+    await waitFor(() => expect(screen.getAllByText("Pago", { exact: true })).toHaveLength(2));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Menu superior" })).getByRole("button", { name: "Início" }));
+    expect(screen.queryByRole("region", { name: "Pendências de assinaturas" })).not.toBeInTheDocument();
+  } finally { vi.useRealTimers(); }
 });

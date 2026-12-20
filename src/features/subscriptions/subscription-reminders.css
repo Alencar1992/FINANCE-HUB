@@ -1,0 +1,37 @@
+.subscription-reminder {
+  margin: 0 0 16px;
+  padding: 16px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid #a76c29;
+  border-radius: 16px;
+}
+.subscription-reminder-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.subscription-reminder-head svg { width: 20px; flex: 0 0 20px; color: #bd7928; }
+.subscription-reminder-head div { display: grid; gap: 4px; flex: 1 1 155px; }
+.subscription-reminder-head span { color: var(--muted); font-size: .85em; }
+.subscription-reminder-head button {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  min-height: 40px;
+  background: var(--surface-soft);
+  color: var(--text);
+  padding: 8px 12px;
+}
+.subscription-reminder ul {
+  display: grid; gap: 6px; padding-inline-start: 20px; margin-block: 12px 0;
+  color: var(--muted); font-size: .9em;
+}
+.subscription-reminder li strong { color: var(--text); }
+.subscription-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.subscription-period { padding: 6px; border: 1px solid var(--border); border-radius: 8px; color: var(--text); background: var(--surface); }
+@media (max-width: 640px) {
+  .streaming-page .stream-charge-list > div { display: flex; flex-wrap: wrap; }
+  .streaming-page .stream-charge-list > div > span { flex: 1 1 100%; }
+  .streaming-page .streaming-subscriptions > article { grid-template-columns: auto 1fr; }
+}
