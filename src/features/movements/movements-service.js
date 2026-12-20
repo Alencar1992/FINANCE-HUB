@@ -1,4 +1,5 @@
 import { supabase } from "../../lib/supabase";
+import { readPages } from "../../lib/read-pages";
 import { roundMoney } from "../../lib/finance";
 import { isPendingObligation, obligationPaymentAmount } from "./movement-utils";
 import { localObligationDate, shiftObligationMonth } from "./obligation-schedule";
@@ -9,7 +10,7 @@ const sourceConfig = {
   card_purchase: { table: "card_purchases", select: "*,cards(name,bank)" },
   subscription_charge: {
     table: "subscription_charges",
-    select: "*,subscriptions(name)",
+    select: "*,subscriptions!subscription_charge_owner(name)",
   },
 };
 
@@ -67,21 +68,11 @@ export function settleManualObligation(ownerId, debt) {
 
 export function fetchLinkedMovements(ownerId) {
   requireOwnerId(ownerId);
-  return Promise.all([
-    supabase
-      .from("obligations")
-      .select("*")
-      .eq("owner_id", ownerId)
-      .neq("status", "cancelled"),
-    supabase
-      .from("card_purchases")
-      .select("*,cards(name,bank)")
-      .eq("owner_id", ownerId),
-    supabase
-      .from("subscription_charges")
-      .select("*,subscriptions(name)")
-      .eq("owner_id", ownerId),
-  ]);
+  return Promise.all(["obligation", "card_purchase", "subscription_charge"].map(sourceType => {
+    const { table, select } = requireSource(sourceType);
+    return readPages(() => supabase.from(table).select(select).eq("owner_id", ownerId))
+      .then(data => ({ data, error: null }), error => ({ data: null, error }));
+  }));
 }
 
 export function fetchMovementSource(ownerId, sourceType, sourceId) {

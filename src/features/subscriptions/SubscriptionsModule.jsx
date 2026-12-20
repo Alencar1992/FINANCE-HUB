@@ -39,7 +39,7 @@ export function SubscriptionsModule({ ownerId, notify, renderStreamingAccess }) 
     const request = ++latestRead.current;
     const [list, payments] = await Promise.all([
       supabase.from("subscriptions").select("*,cards(name)").eq("owner_id", ownerId).order("created_at", { ascending: false }),
-      supabase.from("subscription_charges").select("*,subscriptions(name)").eq("owner_id", ownerId).order("reference_month", { ascending: false }),
+      supabase.from("subscription_charges").select("*,subscriptions!subscription_charge_owner(name)").eq("owner_id", ownerId).order("reference_month", { ascending: false }),
     ]);
     if (request !== latestRead.current) return;
     setLoadingError(Boolean(list.error || payments.error));

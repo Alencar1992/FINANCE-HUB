@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { formatBRLInput, money, parseBRNumber } from "../../lib/finance";
 import { MoneyInput } from "../../components/MoneyInput";
@@ -36,8 +36,11 @@ function Modal({ title, close, children }) {
   );
 }
 
-export function UnifiedMovements({ owner, baseRows, open, notify, refresh, ask, query = "", initialObligation, close }) {
-  const [linked, setLinked] = useState([]);
+export function UnifiedMovements({ owner, baseRows, baseStatus = "ready", open, notify, refresh, ask, initialObligation, close }) {
+  const [linked, setLinked] = useState([[], [], []]);
+  const [linkedErrors, setLinkedErrors] = useState([]);
+  const [linkedLoading, setLinkedLoading] = useState(true);
+  const linkedRequest = useRef(0);
   const [editing, setEditing] = useState(null);
   const [obligationDirection, setObligationDirection] = useState("");
   const [editPhone, setEditPhone] = useState("");
@@ -46,15 +49,15 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh, ask, 
 
   const loadLinked = useCallback(async () => {
     if (initialObligation) return;
-    const [obligations, purchases, charges] = await fetchLinkedMovements(owner.id);
-    if (obligations.error || purchases.error || charges.error) {
-      notify("Algumas movimentações vinculadas não puderam ser carregadas.");
-      return;
-    }
-    setLinked(
-      mapLinkedMovements(obligations.data, purchases.data, charges.data),
-    );
-  }, [notify, owner.id, initialObligation]);
+    const request = ++linkedRequest.current;
+    setLinkedLoading(true);
+    const results = await fetchLinkedMovements(owner.id);
+    if (request !== linkedRequest.current) return;
+    const labels = ["dívidas e valores a receber", "compras no crédito", "cobranças de assinaturas"];
+    setLinked(current => results.map((result, index) => result.error ? current[index] : result.data || []));
+    setLinkedErrors(labels.filter((_, index) => results[index].error));
+    setLinkedLoading(false);
+  }, [owner.id, initialObligation]);
 
   useEffect(() => {
     if (initialObligation) {
@@ -67,7 +70,10 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh, ask, 
     const onChange = () => loadLinked();
     loadLinked();
     window.addEventListener("finance-data-changed", onChange);
-    return () => window.removeEventListener("finance-data-changed", onChange);
+    return () => {
+      linkedRequest.current++;
+      window.removeEventListener("finance-data-changed", onChange);
+    };
   }, [loadLinked, initialObligation]);
 
   function closeEditor() { setEditing(null); close?.(); }
@@ -182,10 +188,13 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh, ask, 
   return (
     <>
       {!initialObligation && <MovementList
-        rows={[...baseRows, ...linked.filter(row => `${row.name} ${row.cat} ${row.sourceLabel}`.toLowerCase().includes(query.toLowerCase().trim()))]}
+        rows={[...baseRows, ...mapLinkedMovements(...linked)]}
         open={open}
         onEdit={beginEdit}
         debtFilters
+        loading={linkedLoading || baseStatus === "loading"}
+        errors={baseStatus === "error" ? ["receitas e despesas", ...linkedErrors] : linkedErrors}
+        onReload={() => Promise.all([refresh(), loadLinked()])}
       />}
       {editing && (
         <Modal
@@ -281,7 +290,7 @@ export function UnifiedMovements({ owner, baseRows, open, notify, refresh, ask, 
                 />
               </label>
               <label>
-                {isObligation ? "Próximo vencimento" : isStreaming ? "Vencimento" : "Data / primeiro vencimento"}
+                {isObligation ? "Próximo vencimento" : isStreaming ? "Vencimento" : isCard ? "Vencimento da parcela" : "Data"}
                 <input
                   name="date"
                   type="date"

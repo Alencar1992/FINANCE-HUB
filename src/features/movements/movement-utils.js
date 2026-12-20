@@ -29,9 +29,12 @@ export function mapLinkedMovements(obligations = [], purchases = [], charges = [
         (item.direction === "receivable" ? "Me devem" : "Eu devo"),
       value: isPendingObligation(item) && item.remaining_amount != null ? obligationPaymentAmount(item) : Number(item.installment_amount || item.total_amount || item.remaining_amount),
       date: formatMovementDate(item.next_due_date),
+      rawDate: item.next_due_date,
+      rawStatus: item.status,
       type: item.direction === "receivable" ? "in" : "out",
       status:
-        item.status === "paid"
+        item.status === "cancelled" ? "Cancelado"
+          : item.status === "paid"
           ? "Quitado"
           : item.status === "overdue"
             ? "Vencido"
@@ -48,7 +51,15 @@ export function mapLinkedMovements(obligations = [], purchases = [], charges = [
       name: `${item.cards?.name || "Cartão"} · ${item.description}`,
       cat: item.category || `Cartão · ${item.purchased_by}`,
       value: Number(item.installment_amount),
-      date: formatMovementDate(item.first_due_date),
+      date: formatMovementDate(item.purchase_date || item.first_due_date),
+      rawDate: item.purchase_date || item.first_due_date,
+      rawStatus: item.status,
+      invoiceDate: item.first_due_date,
+      purchaseDate: item.purchase_date,
+      totalValue: item.total_amount == null ? null : Number(item.total_amount),
+      responsible: item.purchased_by,
+      cardName: item.cards?.name,
+      installments: item.installment_count,
       type: "out",
       status:
         item.status === "paid"
@@ -69,6 +80,8 @@ export function mapLinkedMovements(obligations = [], purchases = [], charges = [
       cat: "Assinatura dividida",
       value: Number(item.amount),
       date: formatMovementDate(item.due_date),
+      rawDate: item.due_date,
+      rawStatus: item.status,
       type: "in",
       status:
         item.status === "paid"

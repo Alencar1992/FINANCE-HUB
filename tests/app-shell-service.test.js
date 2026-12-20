@@ -21,7 +21,7 @@ import {
 
 function queryResult(result = { data: [], error: null }) {
   const query = {};
-  for (const method of ["select", "eq", "in", "is", "order", "limit", "maybeSingle", "update"]) {
+  for (const method of ["select", "eq", "in", "is", "order", "range", "limit", "maybeSingle", "update"]) {
     query[method] = vi.fn(() => query);
   }
   query.then = (resolve, reject) => Promise.resolve(result).then(resolve, reject);

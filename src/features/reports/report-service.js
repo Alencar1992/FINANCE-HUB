@@ -5,7 +5,7 @@ const sources = [
   ["transactions", "transactions", "id,name,category,transaction_type,status,amount,installment_amount,transaction_date,is_installment,is_recurring,debit_card_id"],
   ["obligations", "obligations", "id,counterparty_name,description,category,direction,status,remaining_amount,next_due_date"],
   ["purchases", "card_purchases", "id,description,purchased_by,first_due_date,paid_installments,installment_count,installment_amount,total_amount,status,cards(name)"],
-  ["charges", "subscription_charges", "id,participant_name,amount,due_date,status,subscriptions(name)"],
+  ["charges", "subscription_charges", "id,participant_name,amount,due_date,status,subscriptions!subscription_charge_owner(name)"],
   ["customLinks", "custom_module_entries", "id,finance:data->_finance"],
 ];
 

@@ -149,8 +149,8 @@ function FinanceApp({ owner }) {
     [movementCard, setMovementCard] = useState(null),
     [creatingMovement, setCreatingMovement] = useState(false),
     [toast, setToast] = useState(""),
-    [tx, setTx] = useState([]),
-    [query, setQuery] = useState(""),
+    [transactionRows, setTransactionRows] = useState([]),
+    [transactionStatus, setTransactionStatus] = useState("loading"),
     [customModules, setCustomModules] = useState([]),
     [profile,setProfile]=useState(owner),
     [profileMenu,setProfileMenu]=useState(false),
@@ -160,6 +160,7 @@ function FinanceApp({ owner }) {
     [backupNotice,setBackupNotice]=useState(null),
     [avatarUrl,setAvatarUrl]=useState("");
   const dialogResolver=useRef(null);
+  const transactionRequest = useRef(0);
   const notify = useCallback((m) => {
     setToast(m);
     setTimeout(() => setToast(""), 2600);
@@ -199,46 +200,48 @@ function FinanceApp({ owner }) {
   useEffect(()=>{(async()=>{try{const count=await runSalarySchedule(owner.id);if(count){window.dispatchEvent(new Event("finance-data-changed"));await loadTransactions()}}catch(error){console.error("Falha no processamento salarial transacional",error)}await loadSalaryNotifications()})()},[owner.id]);
   useEffect(()=>{fetchNextMonthlyClosure(owner.id).then(({data})=>setClosureNotice(data||null))},[owner.id]);
   useEffect(()=>{fetchLatestBackup(owner.id).then(({data})=>{if(data){setBackupNotice(data);setTimeout(()=>setBackupNotice(null),8000)}})},[owner.id]);
-  const filtered = useMemo(
-    () =>
-      tx.filter((x) =>
-        (x.name + x.cat).toLowerCase().includes(query.toLowerCase()),
-      ),
-    [tx, query],
-  );
+  const tx = useMemo(() => transactionRows.filter(row =>
+    row.sourceLabel !== "Cartão de débito" || row.rawStatus !== "cancelled"), [transactionRows]);
   async function loadTransactions() {
-      const { data, error } = await fetchTransactions(owner.id);
-      if (!error)
-        setTx(
-          (data || []).filter(x => !x.debit_card_id || x.status !== "cancelled").map((x) => {
-            const first = new Date(x.transaction_date + "T12:00:00"),
-              now = new Date(),
-              elapsed = Math.max(0,(now.getFullYear()-first.getFullYear())*12+now.getMonth()-first.getMonth()),
-              currentInstallment = x.is_installment?Math.min(x.installment_count,elapsed+1):1,
-              effectiveDate = x.is_recurring&&x.recurrence_active?new Date(now.getFullYear(),now.getMonth(),Math.min(Number(x.recurrence_day||first.getDate()),new Date(now.getFullYear(),now.getMonth()+1,0).getDate())):new Date(first);
-            if(x.is_installment)effectiveDate.setMonth(first.getMonth()+currentInstallment-1);
-            return {
-              id: x.id,
-              name: x.is_installment?`${x.name} · ${currentInstallment}/${x.installment_count}`:x.name,
-              cat: x.category,
-              value: Number(x.installment_amount||x.amount),
-              date: effectiveDate.toLocaleDateString("pt-BR",{day:"2-digit",month:"short"}),
-              type: x.transaction_type === "income" ? "in" : "out",
-              status: currentInstallment>=x.installment_count&&x.is_installment?"Última parcela":({pending:"Pendente",paid:"Pago",received:"Recebido",overdue:"Vencido",cancelled:"Cancelado"}[x.status]),
-              rawStatus:x.status,
-              rawDate:x.transaction_date,
-              effectiveMonth:Number.isNaN(effectiveDate.getTime()) ? undefined : effectiveDate.getFullYear() + "-" + String(effectiveDate.getMonth() + 1).padStart(2, "0"),
-              totalValue:Number(x.total_amount||x.amount),
-              classificationSource:x.classification_source,
-              classificationConfidence:Number(x.classification_confidence||0),
-              duplicateStatus:x.duplicate_review_status,
-              duplicateOf:x.duplicate_of,
-              source:"transaction",
-              ...(x.debit_card_id ? { sourceLabel: "Cartão de débito" } : {}),
-              recurring:Boolean(x.is_recurring&&x.recurrence_active),
-            };
-          }),
-        );
+    const request = ++transactionRequest.current;
+    setTransactionStatus("loading");
+    const { data, error } = await fetchTransactions(owner.id);
+    if (request !== transactionRequest.current) return;
+    if (error) {
+      setTransactionStatus("error");
+      return;
+    }
+    setTransactionRows(
+    (data || []).map((x) => {
+      const first = new Date(x.transaction_date + "T12:00:00"),
+        now = new Date(),
+        elapsed = Math.max(0,(now.getFullYear()-first.getFullYear())*12+now.getMonth()-first.getMonth()),
+        currentInstallment = x.is_installment?Math.min(x.installment_count,elapsed+1):1,
+        effectiveDate = x.is_recurring&&x.recurrence_active?new Date(now.getFullYear(),now.getMonth(),Math.min(Number(x.recurrence_day||first.getDate()),new Date(now.getFullYear(),now.getMonth()+1,0).getDate())):new Date(first);
+      if(x.is_installment)effectiveDate.setMonth(first.getMonth()+currentInstallment-1);
+      return {
+        id: x.id,
+        name: x.is_installment?`${x.name} · ${currentInstallment}/${x.installment_count}`:x.name,
+        cat: x.category,
+        value: Number(x.installment_amount||x.amount),
+        date: effectiveDate.toLocaleDateString("pt-BR",{day:"2-digit",month:"short"}),
+        type: x.transaction_type === "income" ? "in" : "out",
+        status: x.status !== "cancelled" && currentInstallment>=x.installment_count&&x.is_installment?"Última parcela":({pending:"Pendente",paid:"Pago",received:"Recebido",overdue:"Vencido",cancelled:"Cancelado"}[x.status]),
+        rawStatus:x.status,
+        rawDate:x.transaction_date,
+        effectiveMonth:Number.isNaN(effectiveDate.getTime()) ? undefined : effectiveDate.getFullYear() + "-" + String(effectiveDate.getMonth() + 1).padStart(2, "0"),
+        totalValue:Number(x.total_amount||x.amount),
+        classificationSource:x.classification_source,
+        classificationConfidence:Number(x.classification_confidence||0),
+        duplicateStatus:x.duplicate_review_status,
+        duplicateOf:x.duplicate_of,
+        source:"transaction",
+        ...(x.debit_card_id ? { sourceLabel: "Cartão de débito" } : {}),
+        recurring:Boolean(x.is_recurring&&x.recurrence_active),
+      };
+    }),
+    );
+    setTransactionStatus("ready");
   }
   async function loadSalaryNotifications(){
     const{data,error}=await fetchPendingSalaryNotifications(owner.id);
@@ -483,7 +486,7 @@ function FinanceApp({ owner }) {
               reserveName={reserveName}
             />
           ) : page === "Movimentações" ? (
-            <UnifiedMovements owner={owner} baseRows={filtered} open={openNewMovement} notify={notify} refresh={loadTransactions} ask={ask} query={query}/>
+            <UnifiedMovements owner={owner} baseRows={transactionRows} baseStatus={transactionStatus} open={openNewMovement} notify={notify} refresh={loadTransactions} ask={ask}/>
           ) : page === "Me devem" ? (
             <ObligationsPage
               key="receivable"
