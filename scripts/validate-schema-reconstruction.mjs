@@ -43,12 +43,13 @@ const expectedFiles = [
   '20261219134013_salary_fifth_business_day.sql',
   '20261219145138_reserve_manual_contributions.sql',
   '20261220164602_credit_card_subscriptions.sql',
+  '20261220174227_retroactive_credit_purchases.sql',
 ];
 const expected = {
-  migrations: 39,
+  migrations: 40,
   tables: 30,
-  columns: 324,
-  constraints: 178,
+  columns: 326,
+  constraints: 179,
   indexes: 83,
   policies: 58,
   triggers: 32,
@@ -442,6 +443,9 @@ await db.exec(cardChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B
 const subscriptionChecks = await readFile(new URL('../supabase/tests/credit_card_subscriptions.sql', import.meta.url), 'utf8');
 await db.exec(subscriptionChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B__', ownerB));
 
+const creditHistoryChecks = await readFile(new URL('../supabase/tests/retroactive_credit_purchases.sql', import.meta.url), 'utf8');
+await db.exec(creditHistoryChecks.replaceAll('__OWNER_A__', ownerA));
+
 const retroactiveChecks = await readFile(new URL('../supabase/tests/issue_41_retroactive_obligations.sql', import.meta.url), 'utf8');
 await db.exec(retroactiveChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B__', ownerB));
 
@@ -478,3 +482,5 @@ console.log('OK: aportes avulsos atômicos, idempotentes, com saída protegida e
 await db.close();
 
 console.log('OK: compras e rateio mensal atômicos, repetição segura, baixa preservada e isolamento entre contas.');
+
+console.log('OK: crédito retroativo preserva histórico, vencimento e baixa sem saída de caixa.');
