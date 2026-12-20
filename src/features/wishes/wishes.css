@@ -1,0 +1,74 @@
+.wish-panel { min-height: 0; }
+.wish-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(116px, 1fr));
+  gap: 10px;
+}
+.wish-summary > div {
+  display: grid;
+  gap: 7px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+}
+.wish-summary span { color: var(--muted); font-size: .8rem; }
+.wish-summary strong { font-size: 1.16rem; }
+.wish-controls {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  align-items: end;
+  margin-block: 16px;
+}
+.wish-controls label { display: grid; gap: 6px; }
+.wish-controls select, .wish-actions > button:not(.primary), .wish-credit button {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px 12px;
+  min-height: 40px;
+}
+.wish-controls p { color: var(--muted); margin: 0; }
+.wish-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+.wish-card, .wish-form {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  min-width: 0;
+}
+.wish-form { margin-top: 14px; }
+.wish-form fieldset { border: 0; padding: 0; min-width: 0; }
+.wish-form h3 { margin: 0 0 10px; }
+.wish-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 10px; }
+.wish-card > header {
+  position: static;
+  z-index: auto;
+  height: auto;
+  padding: 0;
+  background: none;
+  backdrop-filter: none;
+  border: 0;
+  display: flex;
+  align-items: start;
+  gap: 12px;
+  justify-content: space-between;
+}
+.wish-card > header > div { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.wish-card > header h3 { margin: 0; overflow-wrap: anywhere; }
+.wish-card > header svg { width: 16px; flex: 0 0 16px; color: var(--violet); }
+.wish-card > header strong { font-size: 1rem; white-space: nowrap; }
+.wish-card p { color: var(--muted); }
+.wish-estimate {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0;
+}
+.wish-estimate > div {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+.wish-estimate dt { color: var(--muted); font-size: .72rem; line-height: 1.3; }
+.wish-estimate dd { margin: 3px 0 0; font-weight: 700; }
+.wish-actions, .wish-credit { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }

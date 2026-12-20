@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createRoot } from "react-dom/client";
 import {
   Home,
+  Heart,
   ArrowLeftRight,
   CreditCard,
   Bike,
@@ -71,6 +72,8 @@ import "./features/debts/debt-people.css";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { MoneyInput } from "./components/MoneyInput";
 import { AuthGate } from "./features/auth/AuthGate";
+import { WishesModule } from "./features/wishes/WishesModule";
+import { DeliveryAccountPanel } from "./features/cards/DeliveryAccountPanel";
 import { DeliveryDiary } from "./features/deliveries/DeliveryDiary";
 import { CardForm } from "./features/cards/CardForm";
 import { CARD_TYPES, cardPurchaseModes, localCardDate } from "./features/cards/card-rules";
@@ -201,7 +204,7 @@ function FinanceApp({ owner }) {
   useEffect(()=>{fetchNextMonthlyClosure(owner.id).then(({data})=>setClosureNotice(data||null))},[owner.id]);
   useEffect(()=>{fetchLatestBackup(owner.id).then(({data})=>{if(data){setBackupNotice(data);setTimeout(()=>setBackupNotice(null),8000)}})},[owner.id]);
   const tx = useMemo(() => transactionRows.filter(row =>
-    row.sourceLabel !== "Cartão de débito" || row.rawStatus !== "cancelled"), [transactionRows]);
+    !row.isDeliveryAccount && (row.sourceLabel !== "Cartão de débito" || row.rawStatus !== "cancelled")), [transactionRows]);
   async function loadTransactions() {
     const request = ++transactionRequest.current;
     setTransactionStatus("loading");
@@ -236,7 +239,8 @@ function FinanceApp({ owner }) {
         duplicateStatus:x.duplicate_review_status,
         duplicateOf:x.duplicate_of,
         source:"transaction",
-        ...(x.debit_card_id ? { sourceLabel: "Cartão de débito" } : {}),
+        ...(x.debit_card_id ? { sourceLabel: x.cards?.delivery_account_since ? "Next - ENTREGAS" : "Cartão de débito" } : {}),
+        isDeliveryAccount: Boolean(x.cards?.delivery_account_since),
         recurring:Boolean(x.is_recurring&&x.recurrence_active),
       };
     }),
@@ -259,7 +263,7 @@ function FinanceApp({ owner }) {
   async function loadCustomModules(){const{data}=await fetchActiveCustomModules(owner.id);setCustomModules(data||[])}
   useEffect(()=>{loadCustomModules()},[owner.id]);
   const reserveName = reserveTitle(profile);
-  const visibleNav=[...nav.slice(0,7),...(profile.expense_plan_enabled!==false?[["Eliminar despesas",Target]]:[]),["Assinaturas",Play],...customModules.map(m=>[`module:${m.id}`,Sparkles,m.name]),...nav.slice(7)].map(item => item[0] === RESERVE_PAGE ? [...item, reserveName] : item);
+  const visibleNav=[...nav.slice(0,7),...(profile.expense_plan_enabled!==false?[["Eliminar despesas",Target]]:[]),["Assinaturas",Play],["Meus desejos",Heart],...customModules.map(m=>[`module:${m.id}`,Sparkles,m.name]),...nav.slice(7)].map(item => item[0] === RESERVE_PAGE ? [...item, reserveName] : item);
   function openNewMovement(cardId) {
     if (creatingMovement) return;
     setMovementCard(typeof cardId === "string" ? cardId : null);
@@ -396,7 +400,7 @@ function FinanceApp({ owner }) {
   }
   const appName = profile.app_name || "Finance Hub";
   const openPage = (name) => { setPage(name); setMenu(false); setProfileMenu(false); };
-  const topItems = new Set(["Início", "Movimentações", "Cartões", "Me devem", "Eu devo", "Relatórios", RESERVE_PAGE, "Entregas", "Assinaturas"]);
+  const topItems = new Set(["Início", "Movimentações", "Cartões", "Me devem", "Eu devo", "Relatórios", RESERVE_PAGE, "Entregas", "Assinaturas", "Meus desejos"]);
   const accent = profile.app_color && profile.app_color.toLowerCase() !== "#6445ed" ? profile.app_color : "#319cff";
   return (
     <div className={dark ? "app liquid-production dark" : "app liquid-production"} style={{ "--violet": accent, "--user-bg": profile.background_color || "#f6f8fc" }}>
@@ -511,6 +515,8 @@ function FinanceApp({ owner }) {
             <ReportsModule key={owner.id} ownerId={owner.id} />
           ) : page === "Entregas" ? (
             <DeliveryDiary key={owner.id} ownerId={owner.id} notify={notify} />
+          ) : page === "Meus desejos" ? (
+            <WishesModule key={owner.id} ownerId={owner.id} notify={notify} onOpenCards={() => setPage("Cartões")} />
           ) : page === "Eliminar despesas" ? (
             <ExpenseElimination owner={owner} notify={notify} ask={ask}/>
           ) : page === "Inteligência" ? (
@@ -1448,7 +1454,7 @@ function CardsModule({ owner, notify, ask, openCredit }) {
     const debitRows = debits.filter(p => p.debit_card_id === selectedCard.id);
     return <>
       <CardDetail card={selectedCard} purchases={creditRows} debits={debitRows} back={() => { setEditor(null); setSelectedCardId(null); }} reload={load} notify={notify}
-        management={<div className="page-actions card-management-actions">
+        management={selectedCard.delivery_account_since ? <DeliveryAccountPanel card={selectedCard} notify={notify} /> : <div className="page-actions card-management-actions">
           <button disabled={busy} onClick={() => setEditor(editor ? null : selectedCard.id)}><Pencil/>Editar cartão</button>
           <button disabled={busy} onClick={() => archiveCard(selectedCard)}>{selectedCard.active ? "Arquivar cartão" : "Reativar cartão"}</button>
           <button className="danger-text" disabled={busy} onClick={() => removeCard(selectedCard)}><Trash2/>Excluir cartão</button>
@@ -1486,7 +1492,7 @@ function CardsModule({ owner, notify, ask, openCredit }) {
         {visibleCards.map((c) => (
           <button
             type="button"
-            className={`credit-card bank-card bank-${bankCardTheme(c.bank)}`}
+            className={`credit-card bank-card bank-${c.delivery_account_since ? "deliveries" : bankCardTheme(c.bank)}`}
             style={{"--card-custom":c.color||"#6445ed"}}
             key={c.id}
             onClick={() => { setEditor(null); setSelectedCardId(c.id); }}

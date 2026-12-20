@@ -7,11 +7,13 @@ import { isSalaryReserve } from "./reserve-rules";
 
 export async function fetchReserve(ownerId) {
   if (!ownerId) throw new Error("Conta não identificada.");
-  const [investments, contributions, salaryEvents] = await Promise.all([
+  const [investments, contributions, salaryEvents, withdrawals] = await Promise.all([
     readPages(() => supabase.from("investments").select("id,name,current_amount,active").eq("owner_id", ownerId)),
     readPages(() => supabase.from("reserve_contributions").select("id,amount,source,created_at").eq("owner_id", ownerId)),
     readPages(() => supabase.from("salary_events").select("id,amount,event_type,created_at,investment_id")
       .eq("owner_id", ownerId).in("event_type", ["salary_savings", "advance_savings"])),
+    readPages(() => supabase.from("wishes").select("id,purchase_amount,reserve_repayment_id")
+      .eq("owner_id", ownerId).eq("funding_source", "reserve")),
   ]);
   const positions = new Set(investments.filter(isSalaryReserve).map(item => item.id));
   const history = [
@@ -20,7 +22,7 @@ export async function fetchReserve(ownerId) {
       ...event, source: event.event_type === "salary_savings" ? "salary" : "advance",
     })),
   ].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
-  return { investments, contributions, history };
+  return { investments, contributions, withdrawals, history };
 }
 
 export async function addReserveContribution(requestId, amount, source) {

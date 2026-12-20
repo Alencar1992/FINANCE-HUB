@@ -1,0 +1,33 @@
+.bank-card.bank-deliveries {
+  background: linear-gradient(145deg, #177746, #095330 64%, #063721) !important;
+}
+
+.delivery-account {
+  margin: 12px 0;
+}
+
+.delivery-account-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 12px;
+}
+
+.delivery-account-grid > div {
+  display: grid;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 13px;
+}
+
+.delivery-account-grid span { color: var(--muted); font-size: .83rem; }
+.delivery-account-grid strong { font-size: 1.15rem; }
+.delivery-account fieldset { border: 0; padding: 0; min-width: 0; }
+.delivery-account-additions ul { padding: 0; list-style: none; }
+.delivery-account-additions li {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding-block: 8px;
+  border-bottom: 1px solid var(--border);
+}

@@ -201,6 +201,7 @@ export function DeliveryDiary({ ownerId, notify, initialDate = localDeliveryDate
     setDayError("");
     try {
       await saveDeliveryDay(editor.day, values);
+      dispatchEvent(new Event("finance-data-changed"));
       if (values.date < start || values.date > end) setAnchor(values.date);
       setReload((version) => version + 1);
       setEditor(null);
