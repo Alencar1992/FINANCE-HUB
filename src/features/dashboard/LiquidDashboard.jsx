@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Bike, ChevronRight, PiggyBank } from "lucide-react";
 import { money, summarizeCashflow } from "../../lib/finance";
 import { fetchReserve } from "../reserve/reserve-service";
-import { reserveTotals } from "../reserve/reserve-rules";
+import { RESERVE_PAGE, reserveTotals } from "../reserve/reserve-rules";
 import { fetchDeliveryDays } from "../deliveries/delivery-service";
 import { deliveryPeriod, localDeliveryDate, summarizeDeliveries } from "../deliveries/delivery-diary";
 
@@ -11,7 +11,7 @@ const periodDate = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit",
 });
 
-export function LiquidShortcuts({ ownerId, onNavigate }) {
+export function LiquidShortcuts({ ownerId, onNavigate, reserveName }) {
   const [values, setValues] = useState({});
   useEffect(() => {
     let active = true;
@@ -30,12 +30,12 @@ export function LiquidShortcuts({ ownerId, onNavigate }) {
 
   return <div className="liquid-shortcuts">
     {[
-      { key: "reserve", page: "Reserva Alencar", fallback: "Ver reserva", Icon: PiggyBank },
+      { key: "reserve", page: RESERVE_PAGE, label: reserveName, fallback: "Ver reserva", Icon: PiggyBank },
       { key: "delivery", page: "Entregas", fallback: "Ver diário do mês", Icon: Bike },
-    ].map(({ key, page, fallback, Icon }) => (
+    ].map(({ key, page, label = page, fallback, Icon }) => (
       <button type="button" key={key} onClick={() => onNavigate(page)}>
         <Icon aria-hidden="true" />
-        <span>{page}</span>
+        <span>{label}</span>
         <strong>{values[key] == null ? fallback : money(values[key])}</strong>
         <ChevronRight className="liquid-shortcut-arrow" aria-hidden="true" />
       </button>

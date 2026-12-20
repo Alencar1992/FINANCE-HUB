@@ -12,7 +12,7 @@ const sourceLabels = {
 };
 const displayDay = iso => iso.slice(0, 10).split("-").reverse().join("/");
 
-export function ReserveModule({ ownerId, notify, children, onOpenDebtPlan }) {
+export function ReserveModule({ ownerId, title, notify, children, onOpenDebtPlan }) {
   const [snapshot, setSnapshot] = useState(null);
   const [revision, setRevision] = useState(0);
   const [form, setForm] = useState(null);
@@ -50,7 +50,7 @@ export function ReserveModule({ ownerId, notify, children, onOpenDebtPlan }) {
       request.current = null;
       setForm(null);
       window.dispatchEvent(new Event("finance-data-changed"));
-      notify("Aporte registrado na Reserva Alencar.");
+      notify(`Aporte registrado na ${title}.`);
     } catch {
       setSaveError("Não foi possível confirmar o aporte. Tente novamente com os mesmos dados para evitar duplicidade.");
     } finally {
@@ -60,13 +60,13 @@ export function ReserveModule({ ownerId, notify, children, onOpenDebtPlan }) {
   }
 
   return <div className="reserve-page">
-    <div className="page-head"><div><h2>Reserva Alencar</h2><p>Acompanhe o dinheiro separado para sua reserva.</p></div></div>
+    <div className="page-head"><div><h2>{title}</h2><p>Acompanhe o dinheiro separado para sua reserva.</p></div></div>
     <section className="panel reserve-panel" aria-label="Saldo da reserva">
       {!current ? <p role="status">Carregando reserva…</p> : current.error ? <p role="alert">
         Não foi possível carregar a reserva. <button type="button" onClick={refresh}>Tentar novamente</button>
       </p> : <>
         <div className="reserve-totals">
-          <div><span>Total da Reserva Alencar</span><strong>{money(totals.total)}</strong></div>
+          <div><span>Total da {title}</span><strong>{money(totals.total)}</strong></div>
           <div><span>Posição da Reserva de Poupança</span><strong>{money(totals.salaryReserve)}</strong></div>
           <div><span>Aportes avulsos</span><strong>{money(totals.manual)}</strong></div>
         </div>
