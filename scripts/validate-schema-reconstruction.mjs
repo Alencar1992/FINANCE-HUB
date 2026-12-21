@@ -46,12 +46,13 @@ const expectedFiles = [
   '20261220174227_retroactive_credit_purchases.sql',
   '20261220215443_wishes_and_delivery_account.sql',
   '20261220222531_wish_next_reservations.sql',
+  '20261221194851_wish_gallery_metadata.sql',
 ];
 const expected = {
-  migrations: 42,
+  migrations: 43,
   tables: 33,
-  columns: 357,
-  constraints: 202,
+  columns: 363,
+  constraints: 209,
   indexes: 90,
   policies: 63,
   triggers: 35,
@@ -447,6 +448,8 @@ await db.exec(subscriptionChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('_
 
 const wishesChecks = await readFile(new URL('../supabase/tests/wishes_and_delivery_account.sql', import.meta.url), 'utf8');
 await db.exec(wishesChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B__', ownerB));
+const galleryChecks = await readFile(new URL('../supabase/tests/wish_gallery.sql', import.meta.url), 'utf8');
+await db.exec(galleryChecks.replaceAll('__OWNER_A__', ownerA).replaceAll('__OWNER_B__', ownerB));
 
 const creditHistoryChecks = await readFile(new URL('../supabase/tests/retroactive_credit_purchases.sql', import.meta.url), 'utf8');
 await db.exec(creditHistoryChecks.replaceAll('__OWNER_A__', ownerA));

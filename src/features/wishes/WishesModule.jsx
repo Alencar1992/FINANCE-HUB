@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Heart, Plus, X } from "lucide-react";
+import { ArrowRight, CheckCircle2, ExternalLink, Gift, Heart, Plus, X } from "lucide-react";
 import { MoneyInput } from "../../components/MoneyInput";
 import { money, parseBRNumber, installmentAmount } from "../../lib/finance";
 import { DebtPersonField } from "../debts/DebtPeople";
@@ -8,6 +8,9 @@ import { financeDate } from "../subscriptions/subscription-rules";
 import { supabase } from "../../lib/supabase";
 import { deliveryPace, estimateWish, recentDeliveryPeriod } from "./wish-rules";
 import { confirmWishPurchase, fetchWishes, repayWish, reserveWishOnNext, saveWish } from "./wish-service";
+import { displayWishUrl, wishMetadata } from "./wish-media";
+import { WishPhoto } from "./WishPhoto";
+import { WishMediaFields } from "./WishMediaFields";
 import "./wishes.css";
 
 const methods = { credit: "Crédito", debit: "Débito", pix: "Pix" };
@@ -109,11 +112,15 @@ export function WishesModule({ ownerId, notify, onOpenCards }) {
   const [editor, setEditor] = useState(null);
   const [purchase, setPurchase] = useState(null);
   const [repayment, setRepayment] = useState(null);
-  const [view, setView] = useState("all");
+  const [view, setView] = useState("planned");
+  const [detailId, setDetailId] = useState(null);
+  const [descriptionDraft, setDescriptionDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState("");
   const inFlight = useRef(false);
   const latest = useRef(0);
+  const detailPanel = useRef(null);
+  const formPanel = useRef(null);
 
   const load = useCallback(async () => {
     const seq = ++latest.current;
@@ -138,6 +145,16 @@ export function WishesModule({ ownerId, notify, onOpenCards }) {
     return () => { latest.current++; removeEventListener("finance-data-changed", load); };
   }, [load]);
 
+  useEffect(() => {
+    if (detailId && detailPanel.current) {
+      detailPanel.current.focus({ preventScroll: true });
+      detailPanel.current.scrollIntoView?.({ block: "nearest" });
+    }
+  }, [detailId]);
+  useEffect(() => {
+    if (editor || purchase || repayment) formPanel.current?.scrollIntoView?.({ block: "nearest" });
+  }, [editor, purchase, repayment]);
+
   async function run(operation, message) {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -157,6 +174,8 @@ export function WishesModule({ ownerId, notify, onOpenCards }) {
 
   function startEdit(item) {
     setPurchase(null); setRepayment(null); setFormError("");
+    if (!item) { setView("planned"); setDetailId(null); }
+    setDescriptionDraft(item?.description || "");
     setEditor(item ? { ...item, existing: true } : { id: crypto.randomUUID() });
   }
 
@@ -167,7 +186,11 @@ export function WishesModule({ ownerId, notify, onOpenCards }) {
     const amount = parseBRNumber(form.get("amount"));
     if (!description || !(amount > 0)) { setFormError("Informe o que você quer comprar e um valor maior que zero."); return; }
     if (amount < Number(editor.next_reserved || 0)) { setFormError("Libere parte da reserva na Next antes de reduzir o preço."); return; }
-    const fields = { description, estimated_amount: amount, target_date: form.get("target_date") || null };
+    let metadata;
+    try {
+      metadata = wishMetadata({ product: form.get("product_url"), store: form.get("store_name"), image: form.get("image_url"), source: form.get("image_source_url"), credit: form.get("image_credit"), isGift: form.get("is_gift") === "on", recipient: form.get("gift_recipient") });
+    } catch (e) { setFormError(e.message); return; }
+    const fields = { description, estimated_amount: amount, target_date: form.get("target_date") || null, ...metadata };
     return run(async () => {
       const id = await saveWish(ownerId, editor.id, fields, editor.existing);
       setEditor(null);
@@ -182,6 +205,7 @@ export function WishesModule({ ownerId, notify, onOpenCards }) {
     return run(async () => {
       await confirmWishPurchase(purchase.id, fields);
       setPurchase(null);
+      setDetailId(null);
     }, "Compra registrada.");
   }
 
@@ -192,29 +216,36 @@ export function WishesModule({ ownerId, notify, onOpenCards }) {
   }
 
   const planned = items.filter(item => !item.payment_method);
+  const conquered = items.filter(item => item.payment_method);
   const outstanding = items.filter(item => item.funding_source === "reserve" && !item.reserve_repayment_id)
     .reduce((sum, item) => sum + Math.round(Number(item.purchase_amount) * 100), 0) / 100;
-  const visible = view === "planned" ? planned : view === "bought" ? items.filter(item => item.payment_method) : items;
+  const visible = view === "planned" ? planned : conquered;
+  const selected = visible.find(item => item.id === detailId);
+  function switchView(next) {
+    setView(next); setDetailId(null); setEditor(null); setPurchase(null); setRepayment(null); setFormError("");
+  }
 
   return <div className="wish-page">
     <section className="page-panel wish-panel">
       <div className="page-head">
-        <div><h2>Lista de compras</h2><p>Planeje o que você quer comprar e acompanhe as compras realizadas.</p></div>
+        <div><h2>Minha lista de desejos</h2><p>Planeje suas próximas conquistas e acompanhe o que já comprou.</p></div>
         <button className="primary" type="button" onClick={() => startEdit(null)} disabled={busy}><Plus />Novo desejo</button>
       </div>
       <div className="wish-summary">
-        <div><span>Desejos planejados</span><strong>{planned.length}</strong></div>
-        <div><span>Valor planejado</span><strong>{money(planned.reduce((sum, i) => sum + Number(i.estimated_amount), 0))}</strong></div>
+        <div><span>Quantidade de desejos</span><strong>{planned.length}</strong></div>
+        <div><span>Total dos desejos</span><strong>{money(planned.reduce((sum, i) => sum + Math.round(Number(i.estimated_amount) * 100), 0) / 100)}</strong></div>
         <div><span>A repor na reserva</span><strong>{money(outstanding)}</strong></div>
       </div>
       {error && <p role="alert">Alguns dados não carregaram. <button type="button" onClick={load}>Tentar novamente</button></p>}
       {loading && <p role="status">Carregando desejos…</p>}
       {formError && <p className="form-error" role="alert">{formError}</p>}
-      {editor && <form className="form wish-form" aria-label="Cadastrar desejo" onSubmit={submitWish}>
+      <div ref={formPanel} className="wish-editor-area">
+      {editor && <form key={editor.id} className="form wish-form" aria-label="Cadastrar desejo" onSubmit={submitWish}>
         <div className="panel-title"><h3>{editor.existing ? "Editar desejo" : "Novo desejo"}</h3>
           <button type="button" aria-label="Fechar cadastro" disabled={busy} onClick={() => { setEditor(null); setFormError(""); }}><X /></button></div>
         <fieldset disabled={busy}>
-          <label>O que você quer comprar?<input name="description" maxLength={160} defaultValue={editor.description} placeholder="Ex.: Controle do Xbox" required /></label>
+          <label>O que você quer comprar?<input name="description" maxLength={160} value={descriptionDraft} onChange={event => setDescriptionDraft(event.target.value)} placeholder="Ex.: Controle do Xbox" required /></label>
+          <WishMediaFields item={editor} name={descriptionDraft} busy={busy} />
           <div className="wish-fields">
             <label>Valor estimado<MoneyInput name="amount" defaultValue={editor.estimated_amount} required /></label>
             <label>Quando quer comprar?<input type="date" name="target_date" defaultValue={editor.target_date || ""} /></label>
@@ -236,16 +267,15 @@ export function WishesModule({ ownerId, notify, onOpenCards }) {
             <button className="primary">{busy ? "Registrando…" : "Confirmar reposição"}</button></div>
         </fieldset>
       </form>}
-      <div className="wish-controls">
-        <label>Situação<select value={view} onChange={event => setView(event.target.value)}>
-          <option value="all">Todos</option><option value="planned">Planejados</option><option value="bought">Comprados</option>
-        </select></label>
-        {planned.length > 0 && <p>{pace?.days
-          ? `Estimativas com ${pace.days} dia(s) trabalhado(s) e combustível calculado nos últimos 30 dias.${pace.incomplete ? ` ${pace.incomplete} dia(s) sem custo completo ficaram fora da média.` : ""}`
-          : "Registre entregas com custo de combustível para calcular o tempo de trabalho."}</p>}
       </div>
-      <div className="wish-items">
-        {visible.map(item => {
+      <div className="wish-controls">
+        <div className="wish-tabs" role="group" aria-label="Situação dos desejos">
+          <button type="button" aria-pressed={view === "planned"} disabled={busy} onClick={() => switchView("planned")}><Heart />Meus desejos <span>{planned.length}</span></button>
+          <button type="button" aria-pressed={view === "bought"} disabled={busy} onClick={() => switchView("bought")}><CheckCircle2 />Conquistado <span>{conquered.length}</span></button>
+        </div>
+      </div>
+      {selected && (() => {
+          const item = selected;
           const bought = Boolean(item.payment_method);
           const reserved = Number(item.next_reserved || 0);
           const remaining = Math.max(0, Math.round((Number(item.estimated_amount) - reserved) * 100) / 100);
@@ -253,9 +283,15 @@ export function WishesModule({ ownerId, notify, onOpenCards }) {
           const paid = item.credit?.status === "paid" || (item.credit && item.credit.paid_installments >= item.credit.installment_count);
           const purchasedAmount = Number(item.credit?.total_amount ?? item.expense?.amount ?? item.purchase_amount);
           const canceled = item.credit?.status === "cancelled" || item.expense?.status === "cancelled";
-          return <article className="wish-card" key={item.id}>
-            <header><div><Heart aria-hidden="true" /><h3>{item.description}</h3></div>
-              <strong>{money(bought ? purchasedAmount : Number(item.estimated_amount))}</strong></header>
+          const productUrl = displayWishUrl(item.product_url);
+          const sourceUrl = displayWishUrl(item.image_source_url);
+          return <section key={item.id} className="wish-detail" ref={detailPanel} tabIndex={-1} aria-label={`Detalhes de ${item.description}`}>
+            <div className="wish-detail-heading"><div><small>Detalhes</small><h4>{item.description}</h4></div><button type="button" aria-label="Fechar detalhes" onClick={() => setDetailId(null)}><X /></button></div>
+            <div className="wish-detail-meta"><div><span>{bought ? "Valor pago" : "Valor estimado"}</span><strong>{money(bought ? purchasedAmount : Number(item.estimated_amount))}</strong></div>
+            {item.store_name && <div><span>Loja</span><strong>{item.store_name}</strong></div>}
+            <div><span>{item.gift_recipient ? "Presente para" : "Destinatário"}</span><strong>{item.gift_recipient || "Para mim"}</strong></div></div>
+            {productUrl && <a className="wish-external" href={productUrl} target="_blank" rel="noopener noreferrer"><ExternalLink />Abrir produto</a>}
+            {sourceUrl && <p className="wish-credit-source"><a href={sourceUrl} target="_blank" rel="noopener noreferrer">Fonte da foto</a>{item.image_credit ? ` · ${item.image_credit}` : ""}</p>}
             {!bought ? <>
               {item.target_date && <p>Quero comprar até <strong>{dateLabel(item.target_date)}</strong></p>}
               <dl className="wish-estimate">
@@ -298,10 +334,27 @@ export function WishesModule({ ownerId, notify, onOpenCards }) {
                     setEditor(null); setPurchase(null); setFormError(""); setRepayment(item);
                   }}>Repor na reserva</button></div>)}
             </>}
+          </section>;
+      })()}
+      <div className="wish-items">
+        {visible.map(item => {
+          const purchasedAmount = Number(item.credit?.total_amount ?? item.expense?.amount ?? item.purchase_amount);
+          const canceled = item.credit?.status === "cancelled" || item.expense?.status === "cancelled";
+          return <article className="wish-card" key={item.id}>
+            <WishPhoto url={item.image_url} name={item.description} />
+            <div className="wish-card-body"><h3>{item.description}</h3>
+              {view === "bought" && <div className="wish-conquered-meta">
+                <strong>{money(purchasedAmount)}</strong>
+                <dl><div><dt>Pagamento</dt><dd>{methods[item.payment_method]}</dd></div><div><dt>Compra</dt><dd>{dateLabel(item.purchase_date)}</dd></div></dl>
+                {item.gift_recipient && <span className="wish-recipient"><Gift />{item.gift_recipient}</span>}
+                {canceled && <small>Compra cancelada</small>}
+              </div>}
+              <button className="wish-detail-button" type="button" aria-label={`Detalhes de ${item.description}`} aria-expanded={detailId === item.id} disabled={busy} onClick={() => { setDetailId(detailId === item.id ? null : item.id); setFormError(""); }}>Detalhes <ArrowRight /></button>
+            </div>
           </article>;
         })}
       </div>
-      {!loading && !error && visible.length === 0 && <p>Nenhum desejo nesta situação.</p>}
+      {!loading && !error && visible.length === 0 && <div className="wish-empty">{view === "planned" ? <><Heart /><h3>O próximo desejo começa aqui</h3><p>Adicione um produto que você quer conquistar.</p></> : <><CheckCircle2 /><h3>Suas conquistas vão aparecer aqui</h3><p>Registre uma compra para guardar o histórico.</p></>}</div>}
     </section>
   </div>;
 }

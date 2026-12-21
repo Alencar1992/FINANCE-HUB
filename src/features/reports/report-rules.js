@@ -1,4 +1,5 @@
 import { formatMovementDate, isPendingObligation, mapLinkedMovements } from "../movements/movement-utils";
+import { csvText } from "../../lib/export-csv";
 
 export const reportDirections = { payable: "A pagar", receivable: "A receber" };
 
@@ -84,12 +85,6 @@ export function summarizeReport(rows) {
   const totals = { payable: 0, receivable: 0 };
   for (const item of rows) totals[item.state] += cents(item.value);
   return { payable: totals.payable / 100, receivable: totals.receivable / 100, count: rows.length };
-}
-
-function csvText(value) {
-  const text = String(value ?? "");
-  const safe = /^[\s\u200B\uFEFF]*[=+\-@＝＋－＠]|^[\t\r\n]/u.test(text) ? "'" + text : text;
-  return '"' + safe.replaceAll('"', '""') + '"';
 }
 
 export function reportCsv(rows) {

@@ -15,11 +15,11 @@ export async function saveWish(ownerId, id, fields, editing) {
   if (result.error) throw result.error;
   if (result.data) return result.data.id;
   if (!editing) {
-    const { data, error } = await supabase.from("wishes").select("id,description,estimated_amount,target_date")
+    const { data, error } = await supabase.from("wishes").select("id,description,estimated_amount,target_date,product_url,store_name,image_url,image_source_url,image_credit,gift_recipient")
       .eq("id", id).eq("owner_id", ownerId).maybeSingle();
     if (error) throw error;
     if (data && data.description === fields.description && Number(data.estimated_amount) === fields.estimated_amount &&
-        data.target_date === fields.target_date) return data.id;
+        data.target_date === fields.target_date && ["product_url", "store_name", "image_url", "image_source_url", "image_credit", "gift_recipient"].every(key => (data[key] ?? null) === (fields[key] ?? null))) return data.id;
   }
   throw new Error("Não foi possível confirmar este desejo. Confira a lista antes de tentar novamente.");
 }
