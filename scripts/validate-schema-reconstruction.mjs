@@ -46,7 +46,7 @@ const expectedFiles = [
   '20261220174227_retroactive_credit_purchases.sql',
   '20261220215443_wishes_and_delivery_account.sql',
   '20261220222531_wish_next_reservations.sql',
-  '20261221194851_wish_gallery_metadata.sql',
+  '20261221195800_wish_gallery_metadata.sql',
 ];
 const expected = {
   migrations: 43,
