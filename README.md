@@ -60,6 +60,12 @@ O **Plano de quitação com Entregas** usa o líquido da semana ou mês e dívid
 
 Para publicar a [issue #51](https://github.com/Alencar1992/FINANCE-HUB/issues/51), aplicar e conferir a migração `reserve_manual_contributions` antes do frontend. Em caso de reversão do frontend, preservar a migração e os registros financeiros.
 
+## Assinaturas
+
+Os cards identificam a marca pelo nome cadastrado. Por exemplo, **Game Pass** usa Xbox, **Internet Claro** usa Claro e **Netflix** usa seu símbolo. Nomes sem correspondência usam o ícone padrão. Os arquivos são distribuídos com o app e a identificação acontece no navegador.
+
+As imagens em `public/subscription-logos` vêm de [SVG Logos](https://github.com/gilbarbara/logos) (Netflix, Spotify e YouTube), [Simple Icons](https://github.com/simple-icons/simple-icons) (demais serviços do catálogo, salvo os quatro a seguir) e Wikimedia Commons ([Claro](https://commons.wikimedia.org/wiki/File:Claro_logo_(2017).svg), [Disney+](https://commons.wikimedia.org/wiki/File:Disney%2B_2024.svg), [Globoplay](https://commons.wikimedia.org/wiki/File:Globoplay_icon.svg) e [Prime Video](https://commons.wikimedia.org/wiki/File:Amazon_Prime_Video_logo_(2024).svg)). As marcas pertencem aos respectivos titulares.
+
 ## Meus desejos e conquistas
 
 A [issue #62](https://github.com/Alencar1992/FINANCE-HUB/issues/62) transforma desejos ativos em uma vitrine de fotos quadradas, nome e botão Detalhes. O cadastro aceita link HTTPS, loja, foto e presente para um destinatário opcional. Use **Foto do link** para tentar a imagem direta ou o metadado da página; **Buscar foto** pesquisa imagens livres no Wikimedia Commons sem chave paga. Alguns produtos não têm foto no Commons, e algumas lojas bloqueiam a leitura por CORS: use **Buscar na web** ou cole a URL direta de uma foto. Não são usados proxies, chaves de serviço ou scraping no servidor. A consulta externa ocorre somente quando acionada; imagens externas são carregadas sem enviar a URL do app como referer.

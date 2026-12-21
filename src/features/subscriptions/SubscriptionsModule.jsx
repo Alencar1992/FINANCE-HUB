@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CalendarDays, Check, Play, Plus, Send, X } from "lucide-react";
+import { CalendarDays, Check, Plus, Send, X } from "lucide-react";
+import { SubscriptionLogo } from "./SubscriptionLogo";
 import { MoneyInput } from "../../components/MoneyInput";
 import { formatBRLInput, money, parseBRNumber } from "../../lib/finance";
 import { supabase } from "../../lib/supabase";
@@ -227,7 +228,7 @@ export function SubscriptionsModule({ ownerId, notify, renderStreamingAccess }) 
     </form>}
     <div className="streaming-subscriptions">
       {subscriptions.map(subscription => <article key={subscription.id}>
-        <span><Play /></span>
+        <SubscriptionLogo name={subscription.name} />
         <div><h3>{subscription.name}</h3>
           <p>{subscription.cards?.name ? `Cartão ${subscription.cards.name} · ` : ""}{subscription.is_shared ? `Dividida com ${subscription.participants?.length || 0} · ` : ""}{subscription.active ? "Ativa" : "Pausada"}</p>
           {subscription.category && <small>{subscription.category}</small>}

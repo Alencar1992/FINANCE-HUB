@@ -1,0 +1,18 @@
+.streaming-subscriptions .subscription-logo {
+  color: var(--text);
+}
+
+.subscription-logo img {
+  display: block;
+  width: 30px;
+  height: 30px;
+  padding: 2px;
+  border-radius: 6px;
+  background: #fff;
+  object-fit: contain;
+}
+
+.subscription-logo img[src$="/netflix.svg"],
+.subscription-logo img[src$="/disney-plus.svg"] {
+  background: #101018;
+}
