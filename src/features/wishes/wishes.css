@@ -20,8 +20,7 @@
   align-items: end;
   margin-block: 16px;
 }
-.wish-controls label { display: grid; gap: 6px; }
-.wish-controls select, .wish-actions > button:not(.primary), .wish-credit button {
+.wish-actions > button:not(.primary), .wish-credit button {
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -29,8 +28,7 @@
   padding: 9px 12px;
   min-height: 40px;
 }
-.wish-controls p { color: var(--muted); margin: 0; }
-.wish-items { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+.wish-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 193px), 1fr)); gap: 16px; align-items: stretch; }
 .wish-card, .wish-form {
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -41,24 +39,7 @@
 .wish-form fieldset { border: 0; padding: 0; min-width: 0; }
 .wish-form h3 { margin: 0 0 10px; }
 .wish-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 10px; }
-.wish-card > header {
-  position: static;
-  z-index: auto;
-  height: auto;
-  padding: 0;
-  background: none;
-  backdrop-filter: none;
-  border: 0;
-  display: flex;
-  align-items: start;
-  gap: 12px;
-  justify-content: space-between;
-}
-.wish-card > header > div { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.wish-card > header h3 { margin: 0; overflow-wrap: anywhere; }
-.wish-card > header svg { width: 16px; flex: 0 0 16px; color: var(--violet); }
-.wish-card > header strong { font-size: 1rem; white-space: nowrap; }
-.wish-card p { color: var(--muted); }
+.wish-detail p { color: var(--muted); }
 .wish-estimate {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -76,3 +57,61 @@
 .wish-next { margin-block: 14px; border-top: 1px solid var(--border); padding-top: 10px; }
 .wish-next button:not(.primary) { color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
 .wish-projection small { color: var(--muted); }
+.wish-summary > div { background: color-mix(in srgb, var(--surface-soft) 75%, transparent); min-width: 0; }
+.wish-summary strong { overflow-wrap: anywhere; }
+.wish-tabs { display: inline-flex; gap: 5px; padding: 5px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; flex-wrap: wrap; }
+.wish-tabs button, .wish-detail-button, .wish-media-actions button, .wish-media-actions a, .wish-external { display: inline-flex; align-items: center; justify-content: center; gap: 7px; color: var(--text); border: 1px solid var(--border); border-radius: 10px; min-height: 42px; padding: 8px 12px; background: transparent; font: inherit; font-size: .85rem; font-weight: 700; text-decoration: none; }
+.wish-tabs button { border-color: transparent; color: var(--muted); }
+.wish-tabs button[aria-pressed="true"] { background: color-mix(in srgb, #1476d5 18%, var(--surface)); border-color: color-mix(in srgb, #1476d5 65%, var(--border)); color: var(--text); }
+.wish-tabs button span { font-size: .73rem; border-radius: 20px; padding: 2px 7px; background: var(--surface-soft); }
+.wish-tabs svg, .wish-detail-button svg, .wish-media-actions svg, .wish-external svg, .wish-recipient svg, .wish-gift-field svg { width: 16px; height: 16px; flex-shrink: 0; }
+.wish-card { overflow: hidden; padding: 0; display: flex; flex-direction: column; background: var(--surface); box-shadow: 0 7px 20px #00000013; transition: border-color .2s, box-shadow .2s; }
+.wish-card:hover { border-color: color-mix(in srgb, #1476d5 65%, var(--border)); box-shadow: 0 7px 24px #1476d51a; }
+.wish-photo { aspect-ratio: 1; width: 100%; overflow: hidden; background: color-mix(in srgb, var(--surface-soft) 85%, var(--text)); display: grid; place-items: center; }
+.wish-photo img { display: block; object-fit: contain; width: 100%; height: 100%; min-width: 0; min-height: 0; background: #fff; }
+.wish-photo-empty { display: grid; place-items: center; gap: 7px; color: var(--muted); font-size: .8rem; }
+.wish-photo-empty svg { width: 30px; height: 30px; opacity: .65; }
+.wish-card-body { display: flex; flex: 1; flex-direction: column; gap: 12px; padding: 13px; min-width: 0; }
+.wish-card-body h3 { font-size: .98rem; line-height: 1.35; margin: 0; overflow-wrap: anywhere; }
+.wish-detail-button { width: 100%; justify-content: space-between; margin-top: auto; background: var(--surface-soft); }
+.wish-detail-button:hover, .wish-media-actions button:hover, .wish-media-actions a:hover, .wish-external:hover { border-color: #3d91e6; }
+.wish-detail { padding: clamp(14px, 2vw, 24px); margin: 0 0 16px; border-radius: 16px; border: 1px solid var(--border); background: var(--surface); overflow-wrap: anywhere; scroll-margin-top: 16px; }
+.wish-detail-heading { display: flex; gap: 10px; justify-content: space-between; align-items: start; margin-bottom: 12px; }
+.wish-detail-heading h4 { font-size: 1.2rem; margin: 4px 0; }
+.wish-detail-heading small, .wish-detail-meta span, .wish-credit-source { color: var(--muted); }
+.wish-detail-heading button { background: var(--surface-soft); color: var(--text); border: 1px solid var(--border); border-radius: 10px; width: 40px; height: 40px; flex: none; display: grid; place-items: center; }
+.wish-detail-meta { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 12px 0; }
+.wish-detail-meta > div { display: grid; gap: 4px; }
+.wish-detail-meta span { font-size: .8rem; }
+.wish-estimate { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wish-conquered-meta { display: grid; gap: 7px; }
+.wish-conquered-meta > strong { font-size: 1.15rem; color: var(--text); }
+.wish-conquered-meta dl { display: grid; gap: 5px; margin: 0; font-size: .8rem; }
+.wish-conquered-meta dl > div { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
+.wish-conquered-meta dt { color: var(--muted); }
+.wish-conquered-meta dd { margin: 0; font-weight: 600; }
+.wish-recipient { display: inline-flex; gap: 6px; align-items: center; font-size: .8rem; overflow-wrap: anywhere; }
+.wish-media-editor { display: grid; grid-template-columns: minmax(100px, 150px) minmax(0, 1fr); gap: 14px; margin: 12px 0; align-items: start; }
+.wish-media-editor > .wish-photo, .wish-media-results .wish-photo { border-radius: 10px; border: 1px solid var(--border); }
+.wish-media-inputs { min-width: 0; display: grid; gap: 8px; }
+.wish-media-inputs small, .wish-gift-field small { color: var(--muted); }
+.wish-media-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.wish-media-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 125px), 1fr)); gap: 8px; margin-bottom: 14px; }
+.wish-media-results > button { display: grid; gap: 6px; background: var(--surface-soft); color: var(--text); border: 1px solid var(--border); padding: 8px; border-radius: 12px; min-width: 0; text-align: left; overflow-wrap: anywhere; }
+.wish-media-results > button:hover { border-color: #3d91e6; }
+.wish-media-results small { font-size: .68rem; color: var(--muted); }
+.wish-gift-field { display: grid; gap: 8px; margin: 12px 0; padding: 12px; border: 1px solid var(--border); border-radius: 12px; }
+.wish-empty { padding: 40px 12px; text-align: center; color: var(--muted); }
+.wish-empty svg { width: 32px; height: 32px; }
+.wish-empty h3 { color: var(--text); }
+@media (max-width: 540px) {
+  .wish-items { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+  .wish-card-body { padding: 10px; gap: 9px; }
+  .wish-card-body h3 { font-size: .87rem; }
+  .wish-tabs { width: 100%; }
+  .wish-tabs button { flex: 1 1 auto; padding: 8px; }
+  .wish-media-editor { grid-template-columns: minmax(0, 1fr); }
+  .wish-media-editor > .wish-photo { max-width: 140px; }
+  .wish-detail-button { padding-inline: 8px; }
+}
+@media (prefers-reduced-motion: reduce) { .wish-card { transition: none; } }

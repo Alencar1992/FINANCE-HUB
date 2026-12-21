@@ -60,6 +60,14 @@ O **Plano de quitação com Entregas** usa o líquido da semana ou mês e dívid
 
 Para publicar a [issue #51](https://github.com/Alencar1992/FINANCE-HUB/issues/51), aplicar e conferir a migração `reserve_manual_contributions` antes do frontend. Em caso de reversão do frontend, preservar a migração e os registros financeiros.
 
+## Meus desejos e conquistas
+
+A [issue #62](https://github.com/Alencar1992/FINANCE-HUB/issues/62) transforma desejos ativos em uma vitrine de fotos quadradas, nome e botão Detalhes. O cadastro aceita link HTTPS, loja, foto e presente para um destinatário opcional. Use **Foto do link** para tentar a imagem direta ou o metadado da página; **Buscar foto** pesquisa imagens livres no Wikimedia Commons sem chave paga. Alguns produtos não têm foto no Commons, e algumas lojas bloqueiam a leitura por CORS: use **Buscar na web** ou cole a URL direta de uma foto. Não são usados proxies, chaves de serviço ou scraping no servidor. A consulta externa ocorre somente quando acionada; imagens externas são carregadas sem enviar a URL do app como referer.
+
+Após confirmar uma compra pelas regras já existentes de Pix, débito, crédito ou reserva Next, o item sai automaticamente dos desejos ativos e aparece em **Conquistado**, com valor, data, forma de pagamento e eventual destinatário. Os indicadores contabilizam os desejos ativos; reposições continuam acessíveis. O destinatário do presente não altera a titularidade da dívida. Metadados permanecem isolados por conta (RLS), e compras confirmadas não podem ser editadas diretamente. Exportação e backup semanal incluem os desejos.
+
+Aplicar `wish_gallery_metadata` antes do frontend. A migration é aditiva; em caso de rollback do frontend, manter os novos campos e os dados cadastrados.
+
 ## Cartões
 
 Em **Cartões → Abrir resumo → Editar cartão**, altere o cadastro, inclusive a validade opcional em mês/ano e o limite de crédito. Digitando `113010`, o limite fica `1.130,10`. Validade física e vencimento da fatura são campos diferentes; alterar o cadastro não recalcula parcelas existentes. Nenhum número real de cartão ou código de segurança é solicitado.

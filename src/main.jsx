@@ -66,6 +66,7 @@ import { readSubscriptionShares } from "./features/subscriptions/subscription-ru
 import { SubscriptionsModule } from "./features/subscriptions/SubscriptionsModule";
 import { CashFlowChart, LiquidShortcuts } from "./features/dashboard/LiquidDashboard";
 import { supabase } from "./lib/supabase";
+import { exportCsv } from "./lib/export-csv";
 import ExpenseElimination from "./ExpenseElimination";
 import { DebtPeopleProvider, useDebtPeople } from "./features/debts/DebtPeople";
 import "./features/debts/debt-people.css";
@@ -112,8 +113,6 @@ import {
   summarizeCashflow,
 } from "./lib/finance";
 
-const exportCell=value=>typeof value==="object"&&value!==null?JSON.stringify(value):value??"";
-const exportCsv=rows=>{const headers=[...new Set(rows.flatMap(row=>Object.keys(row)))],quote=value=>`"${String(exportCell(value)).replaceAll('"','""')}"`;return [headers.map(quote).join(";"),...rows.map(row=>headers.map(key=>quote(row[key])).join(";"))].join("\n")};
 const categoryRules=[
   ["Alimentação",/mercado|supermercado|padaria|restaurante|lanche|ifood|comida|açougue/i],
   ["Moradia",/aluguel|condom[ií]nio|energia|luz|[aá]gua|g[aá]s|iptu/i],
@@ -1584,6 +1583,7 @@ const exportGroups=[
   {id:"cards",label:"Cartões e compras",tables:[["cards","Cartões","created_at"],["card_purchases","Compras dos cartões","first_due_date"]]},
   {id:"subscriptions",label:"Assinaturas e cobranças",tables:[["subscriptions","Assinaturas","created_at"],["subscription_charges","Cobranças de assinaturas","due_date"]]},
   {id:"investments",label:"Reserva, investimentos e metas",tables:[["reserve_contributions","Aportes avulsos","created_at"],["investments","Investimentos","invested_at"],["investment_snapshots","Posições dos investimentos","reference_month"],["financial_goals","Metas financeiras","target_date"]]},
+  {id:"wishes",label:"Meus desejos e conquistas",tables:[["wishes","Desejos e conquistas","created_at"]]},
   {id:"salary",label:"Salário",tables:[["salary_settings","Configurações de salário","updated_at"],["salary_events","Eventos de salário","reference_month"]]},
   {id:"debt-plan",label:"Gastos do plano e responsáveis",tables:[["expense_plan_items","Gastos do plano","created_at"],["debt_people","Responsáveis",null]]},
   {id:"functions",label:"Funções personalizadas",tables:[["custom_modules","Funções personalizadas","created_at"],["custom_module_entries","Registros personalizados","created_at"]]},
