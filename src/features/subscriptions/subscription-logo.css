@@ -12,7 +12,6 @@
   object-fit: contain;
 }
 
-.subscription-logo img[src$="/netflix.svg"],
-.subscription-logo img[src$="/disney-plus.svg"] {
+.subscription-logo img[src$="/netflix.svg"] {
   background: #101018;
 }
